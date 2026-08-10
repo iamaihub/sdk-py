@@ -39,6 +39,8 @@ from .types import (
     BrainPollOptions,
     BrainVerdict,
     BulkScanResult,
+    ChatOptions,
+    ChatResult,
     ComputeOptions,
     JobStatus,
     Method,
@@ -99,9 +101,11 @@ async def _pick_fastest(nodes: List[str]) -> str:
 class PohError(Exception):
     """Raised when the POH API returns a non-2xx response."""
 
-    def __init__(self, message: str, status: int) -> None:
+    def __init__(self, message: str, status: int, body: object = None) -> None:
         super().__init__(message)
         self.status = status
+        # Full JSON body when available (e.g. 412 HF_DATASET_DOWNLOAD_REQUIRED).
+        self.body = body
 
     def __repr__(self) -> str:
         return f"PohError(status={self.status}, message={str(self)!r})"
@@ -236,11 +240,13 @@ class PohClient:
             raise PohError("Request timed out", 408) from exc
 
         if res.is_error:
+            parsed = None
             try:
-                msg = res.json().get("error", res.text)
+                parsed = res.json()
+                msg = parsed.get("error", res.text) if isinstance(parsed, dict) else res.text
             except Exception:
                 msg = res.text or f"HTTP {res.status_code}"
-            raise PohError(str(msg), res.status_code)
+            raise PohError(str(msg), res.status_code, parsed)
 
         return res.json()
 
@@ -458,7 +464,15 @@ class PohClient:
             "message": question,
             "budget":  max_budget,
         })
-        if route.get("type") != "skill" or not route.get("skillId"):
+        rtype = route.get("type")
+        if rtype in ("cascade", "tasks", "dataset", "hf-model", "sequence"):
+            raise PohError(
+                f'Route type "{rtype}" is free (task cascade / dataset / media). '
+                "Use poh.chat() instead of submit_job().",
+                422,
+                route,
+            )
+        if rtype != "skill" or not route.get("skillId"):
             raise PohError(
                 route.get("reason") or f"No skill matched: {question!r}", 422
             )
@@ -510,6 +524,8 @@ class PohClient:
         """
         if not (options.budget > 0):
             raise PohError("run_compute: budget must be > 0 — compute jobs always require a fee", 402)
+        if not prompt and not options.attachments:
+            raise PohError("run_compute: prompt or attachments required", 400)
 
         job_id     = options.job_id or f"job-{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
         from .signing import decimals_of
@@ -523,18 +539,88 @@ class PohClient:
             max_budget, nonce_info.nonce, options.private_key_pem, currency=fee_currency,
         )
 
+        payload: dict = {"prompt": prompt or "Please analyze the attached file(s)."}
+        if options.history:
+            payload["history"] = options.history
+        if options.attachments:
+            payload["attachments"] = [
+                a.to_dict() if hasattr(a, "to_dict") else a for a in options.attachments
+            ]
+        if options.route is False:
+            payload["route"] = False
+
         job_body: dict = {
             "id":               job_id,
             "type":             "compute",
             "model":            options.model,
             "dataset":          options.dataset,
-            "payload":          {"prompt": prompt},
+            "payload":          payload,
             "maxBudget":        max_budget,
             "currency":         fee_currency,
             "requesterAddress": options.wallet_address,
             "paymentTx":        payment_tx,
         }
+        if options.route is False:
+            job_body["route"] = False
         return AskJobRef.from_dict(await self._request("POST", "/job", json=job_body))
+
+    async def chat(
+        self,
+        message: str,
+        options: Optional[ChatOptions] = None,
+    ) -> ChatResult:
+        """Free-form chat via POST /chat/ask (no fee, no job queue).
+
+        Runs task cascade automatically when needed (skills, MCP, datasets, media).
+        Attachments ≤1 MB: text inlined, images use a vision model path.
+
+        On HTTP 412 with ``code == "HF_DATASET_DOWNLOAD_REQUIRED"``, raises
+        :class:`PohError` whose ``.body`` has ``datasetId`` — call
+        :meth:`download_dataset` then retry with ``ChatOptions(dataset_id=...)``.
+        """
+        opts = options or ChatOptions()
+        if not message and not opts.attachments:
+            raise PohError("chat: message or attachments required", 400)
+        body: dict = {
+            "message": message or "Please analyze the attached file(s).",
+            "history": opts.history or [],
+            "private": opts.private,
+        }
+        if opts.model:
+            body["model"] = opts.model
+        if opts.attachments:
+            body["attachments"] = [
+                a.to_dict() if hasattr(a, "to_dict") else a for a in opts.attachments
+            ]
+        if opts.dataset_id:
+            body["datasetId"] = opts.dataset_id
+        req_addr = opts.requester_address or self._wallet_address
+        if req_addr:
+            body["requesterAddress"] = req_addr
+        data = await self._request("POST", "/chat/ask", json=body)
+        return ChatResult.from_dict(data)
+
+    async def list_datasets(self) -> dict:
+        """List Hugging Face datasets installed on the miner."""
+        return await self._request("GET", "/api/hf-dataset")
+
+    async def download_dataset(self, dataset_id: str) -> dict:
+        """Download + install a Hugging Face dataset on the miner (row-capped)."""
+        if not dataset_id:
+            raise PohError("download_dataset: dataset_id required", 400)
+        return await self._request(
+            "POST", f"/api/hf-dataset/{quote(dataset_id)}/download"
+        )
+
+    async def delete_dataset(self, dataset_id: str) -> dict:
+        """Remove an installed HF dataset from the miner."""
+        if not dataset_id:
+            raise PohError("delete_dataset: dataset_id required", 400)
+        return await self._request("DELETE", f"/api/hf-dataset/{quote(dataset_id)}")
+
+    async def get_mcp_status(self) -> dict:
+        """Status of configured MCP servers and their tools."""
+        return await self._request("GET", "/api/mcp/status")
 
     async def get_job_status(self, job_id: str) -> AskJobStatus:
         """Fetch the current status of a natural language job (without the full result)."""

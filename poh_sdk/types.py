@@ -221,10 +221,38 @@ class AskOptions:
 
 
 @dataclass
+class ChatAttachment:
+    """One file attachment for chat/compute (≤1 MB on the miner).
+
+    Prefer ``data_url`` for images and ``content`` for text.
+    """
+    name: str
+    mime: Optional[str] = None
+    content: Optional[str] = None
+    content_base64: Optional[str] = None
+    data_url: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        d: dict = {"name": self.name}
+        if self.mime:
+            d["mime"] = self.mime
+        if self.content is not None:
+            d["content"] = self.content
+        if self.content_base64 is not None:
+            d["contentBase64"] = self.content_base64
+        if self.data_url is not None:
+            d["dataUrl"] = self.data_url
+        return d
+
+
+MAX_ATTACHMENT_BYTES = 1 * 1024 * 1024
+
+
+@dataclass
 class ComputeOptions:
     """Options for submitting a paid compute job (user-specified model + dataset)."""
     model: str
-    """Which model to run, e.g. 'qwen2.5:1.5b', 'llama3.1:8b'."""
+    """Which model to run, e.g. 'qwen3-1.7b', 'qwen3vl-2b'."""
     budget: float
     """Fee in POH (e.g. 0.5 = 0.5 POH). Required — compute jobs are never free."""
     wallet_address: str
@@ -238,6 +266,70 @@ class ComputeOptions:
     currency: Optional[str] = None
     """Fee currency ticker (aiGEL, aiKGS, …). None = POH. `budget` is denominated
     in this currency's display units; the miner receives exactly this currency."""
+    history: Optional[List[dict]] = None
+    """Prior conversation turns ``[{role, content}, ...]``."""
+    attachments: Optional[List[ChatAttachment]] = None
+    """File attachments (text + images, ≤1 MB each)."""
+    route: Optional[bool] = None
+    """When False, skip skill/task-cascade auto-routing on the miner."""
+
+
+@dataclass
+class ChatOptions:
+    """Options for free-form chat (POST /chat/ask)."""
+    history: Optional[List[dict]] = None
+    model: Optional[str] = None
+    private: bool = True
+    attachments: Optional[List[ChatAttachment]] = None
+    dataset_id: Optional[str] = None
+    """Force a dataset after approving a 412 HF_DATASET_DOWNLOAD_REQUIRED."""
+    requester_address: Optional[str] = None
+
+
+@dataclass
+class ChatResult:
+    """Reply from :meth:`PohClient.chat`."""
+    message: str
+    type: Optional[str] = None
+    skill: Optional[str] = None
+    skill_id: Optional[str] = None
+    cascade: bool = False
+    tasks: bool = False
+    jobs: Optional[list] = None
+    dataset: Optional[str] = None
+    dataset_id: Optional[str] = None
+    from_peer: bool = False
+    from_provider: Optional[str] = None
+    from_chain_history: bool = False
+    error: Optional[str] = None
+    code: Optional[str] = None
+    description: Optional[str] = None
+    estimated_size_bytes: Optional[int] = None
+    install_instructions: Optional[str] = None
+    raw: Optional[dict] = None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "ChatResult":
+        return cls(
+            message=d.get("message") or d.get("reply") or "",
+            type=d.get("type"),
+            skill=d.get("skill"),
+            skill_id=d.get("skillId"),
+            cascade=bool(d.get("cascade")),
+            tasks=bool(d.get("tasks")),
+            jobs=d.get("jobs"),
+            dataset=d.get("dataset"),
+            dataset_id=d.get("datasetId"),
+            from_peer=bool(d.get("_fromPeer")),
+            from_provider=d.get("_fromProvider"),
+            from_chain_history=bool(d.get("fromChainHistory")),
+            error=d.get("error"),
+            code=d.get("code"),
+            description=d.get("description"),
+            estimated_size_bytes=d.get("estimatedSizeBytes"),
+            install_instructions=d.get("installInstructions"),
+            raw=d,
+        )
 
 
 @dataclass
@@ -294,11 +386,18 @@ class AskJobResult:
     @classmethod
     def from_dict(cls, d: dict) -> "AskJobResult":
         profile = d.get("profile") or {}
+        # skill jobs → skillOutput; compute jobs → computeOutput
+        output = profile.get("skillOutput")
+        if output is None:
+            output = profile.get("computeOutput")
+        nl = profile.get("nlResponse")
+        if nl is None and isinstance(profile.get("computeOutput"), str):
+            nl = profile.get("computeOutput")
         return cls(
             job_id      = d.get("jobId", ""),
-            status      = d.get("status", "done"),
-            output      = profile.get("skillOutput"),
-            nl_response = profile.get("nlResponse"),
+            status      = d.get("status", "done" if not d.get("error") else "error"),
+            output      = output,
+            nl_response = nl,
             skill_id    = profile.get("skillId"),
             tokens_used = profile.get("tokensUsed"),
             error       = d.get("error"),
