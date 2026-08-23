@@ -1,6 +1,6 @@
 # poh-sdk
 
-Python SDK for the [Proof of Human](https://proofofhuman.ge) network.
+Python SDK for the [Decentralized Artificial Intelligence](https://iamai.kg) network.
 
 ## Install
 
@@ -15,11 +15,11 @@ pip install poh-sdk cryptography
 
 ```python
 import asyncio
-from poh_sdk import PohClient
+from poh_sdk import DAIClient
 
 async def main():
-    async with PohClient("https://miner.poh.ge") as poh:
-        result = await poh.scan("0xabc...")
+    async with DAIClient("https://miner.iamai.kg") as dai:
+        result = await dai.scan("0xabc...")
         print(result.result)   # True = human, False = bot, None = inconclusive
 
 asyncio.run(main())
@@ -27,20 +27,20 @@ asyncio.run(main())
 
 ## Sync usage
 
-Use `PohClient.sync(...)` to get a synchronous wrapper exposing the same
+Use `DAIClient.sync(...)` to get a synchronous wrapper exposing the same
 methods (no `_sync` suffix) without `await`:
 
 ```python
-from poh_sdk import PohClient
+from poh_sdk import DAIClient
 
-poh = PohClient.sync("https://proofofhuman.ge")
-result = poh.scan("0xabc...")
-balance = poh.get_balance("poh...")
+dai = DAIClient.sync("https://iamai.kg")
+result = dai.scan("0xabc...")
+balance = dai.get_balance("dai...")
 ```
 
 ## Natural language jobs
 
-Skill jobs always require a fee — pass `budget` (POH), `wallet_address`, and
+Skill jobs always require a fee — pass `budget` (DAI), `wallet_address`, and
 `private_key_pem` in `AskOptions` so the SDK can sign the payment. The node
 verifies the signature and debits the fee before it will run the job at all;
 it rejects the request outright (no job ever runs) without a valid signed
@@ -50,22 +50,22 @@ payment. Pass `currency` in `AskOptions` to pay the fee in a stablecoin
 ```python
 from poh_sdk import AskOptions
 
-async with PohClient("https://proofofhuman.ge") as poh:
-    options = AskOptions(budget=0.5, wallet_address="poh...", private_key_pem=my_private_key)
+async with DAIClient("https://iamai.kg") as dai:
+    options = AskOptions(budget=0.5, wallet_address="dai...", private_key_pem=my_private_key)
 
     # Submit a question
-    ref = await poh.submit_job(
+    ref = await dai.submit_job(
         "What does vitalik.eth write about on Paragraph?",
         options,
     )
 
     # Wait for the answer
-    result = await poh.poll_job_result(ref.job_id)
+    result = await dai.poll_job_result(ref.job_id)
     print(result.output)       # skill-specific structured data
     print(result.nl_response)  # LLM natural-language answer
 
     # One-liner convenience
-    result = await poh.ask_and_wait("What NFTs does gmoney.eth hold?", options)
+    result = await dai.ask_and_wait("What NFTs does gmoney.eth hold?", options)
 ```
 
 ## Compute jobs (your own model + dataset)
@@ -77,15 +77,15 @@ are never free — `run_compute` always signs a fee payment.
 ```python
 from poh_sdk import ComputeOptions
 
-async with PohClient("https://proofofhuman.ge") as poh:
-    ref = await poh.run_compute("Summarize the top 5 rows", ComputeOptions(
+async with DAIClient("https://iamai.kg") as dai:
+    ref = await dai.run_compute("Summarize the top 5 rows", ComputeOptions(
         model="llama3.1:8b",
         dataset="some-org/some-dataset",  # optional
-        budget=0.5,                       # POH (or `currency` display units)
-        wallet_address="poh...",
+        budget=0.5,                       # DAI (or `currency` display units)
+        wallet_address="dai...",
         private_key_pem=my_private_key,
     ))
-    result = await poh.poll_job_result(ref.job_id)
+    result = await dai.poll_job_result(ref.job_id)
     print(result.output)
 ```
 
@@ -96,24 +96,24 @@ node has no way to verify a signature for a key it has never seen.
 ## Wallet / blockchain
 
 ```python
-async with PohClient("https://proofofhuman.ge") as poh:
-    # Balance (μPOH — divide by 1e9 for POH)
-    bal = await poh.get_balance("poh...")
-    print(bal.balance / 1e9, "POH")
+async with DAIClient("https://iamai.kg") as dai:
+    # Balance (μDAI — divide by 1e9 for DAI)
+    bal = await dai.get_balance("dai...")
+    print(bal.balance / 1e9, "DAI")
 
     # Nonce
-    nonce = await poh.get_nonce("poh...")
+    nonce = await dai.get_nonce("dai...")
 
     # Transaction history (balance journal)
-    history = await poh.get_transaction_history("poh...", limit=50)
+    history = await dai.get_transaction_history("dai...", limit=50)
     for entry in history.entries:
         print(entry.tx_hash, entry.delta)
 
     # Raw transaction records involving an address
-    txs = await poh.get_transactions("poh...")
+    txs = await dai.get_transactions("dai...")
 
     # Miner info
-    info = await poh.get_miner_info()
+    info = await dai.get_miner_info()
     print(info.model, info.reputation)
 ```
 
@@ -131,23 +131,23 @@ from poh_sdk import (
 private_key_pem, public_key_pem, my_address = generate_key_pair()
 
 # 2. Register the public key with your local node (one-time)
-async with PohClient(
-    "https://miner.poh.ge",
+async with DAIClient(
+    "https://miner.iamai.kg",
     local_base_url="http://127.0.0.1:3456",
-) as poh:
-    await poh.register_signing_key(
+) as dai:
+    await dai.register_signing_key(
         my_address, public_key_pem, create_signing_proof(my_address, private_key_pem)
     )
 
     # 3. Build, sign, and submit a transfer
-    nonce_resp = await poh.get_nonce(my_address)
-    tx     = build_transfer(my_address, recipient, amount_poh=5.0, nonce=nonce_resp.nonce + 1)
+    nonce_resp = await dai.get_nonce(my_address)
+    tx     = build_transfer(my_address, recipient, amount_dai=5.0, nonce=nonce_resp.nonce + 1)
     signed = sign_transaction(tx, private_key_pem)
-    result = await poh.submit_transaction(signed)
+    result = await dai.submit_transaction(signed)
     print(result.tx_hash)
 
     # One-liner convenience (fetches nonce automatically)
-    result = await poh.transfer(my_address, recipient, 5.0, private_key_pem)
+    result = await dai.transfer(my_address, recipient, 5.0, private_key_pem)
 ```
 
 `register_key_pair(KeyPair(...))` does the same registration from a `KeyPair`,
@@ -159,25 +159,25 @@ with the **current** key and pass it as `rotation_proof`.
 
 ## Stablecoins (multi-currency)
 
-Five regional stablecoins ride alongside POH: `aiGEL`, `aiKGS`, `aiAMD`,
-`aiETB`, `aiBTN` (2 decimals — 1 unit = 100 raw; POH keeps 9).
+Five regional stablecoins ride alongside DAI: `aiGEL`, `aiKGS`, `aiAMD`,
+`aiETB`, `aiBTN` (2 decimals — 1 unit = 100 raw; DAI keeps 9).
 
 ```python
 # Transfer 12.50 aiGEL — build + sign + submit manually
-# (transfer() itself is POH-only; it has no currency parameter)
+# (transfer() itself is DAI-only; it has no currency parameter)
 tx = build_transfer(from_addr, to, 12.5, nonce + 1, currency="aiGEL")
 signed = sign_transaction(tx, private_key_pem)
-await poh.submit_transaction(signed)
+await dai.submit_transaction(signed)
 
 # Pay a compute job in aiKGS — the miner receives exactly aiKGS
-ref = await poh.run_compute("Summarize…", ComputeOptions(
+ref = await dai.run_compute("Summarize…", ComputeOptions(
     model="qwen3-1.7b", budget=5.0, currency="aiKGS",
     wallet_address=addr, private_key_pem=key,
 ))
 ```
 
-POH transactions/job payments hash exactly as before (`currency` enters the
-signed preimage only when non-POH) — existing integrations are unaffected.
+DAI transactions/job payments hash exactly as before (`currency` enters the
+signed preimage only when non-DAI) — existing integrations are unaffected.
 
 ## Chat record encryption
 
@@ -198,24 +198,24 @@ if is_envelope(record["promptCipher"]):
 ## Bulk scans
 
 ```python
-async with PohClient("https://proofofhuman.ge") as poh:
-    job = await poh.scan_bulk(["0xaaa", "0xbbb", "0xccc"])
+async with DAIClient("https://iamai.kg") as dai:
+    job = await dai.scan_bulk(["0xaaa", "0xbbb", "0xccc"])
 
     # Stream progress
-    async for snap in poh.watch_job(job.job_id):
+    async for snap in dai.watch_job(job.job_id):
         print(f"{snap.percent:.0f}% done")
 
     # Or wait in one call
-    final = await poh.scan_and_wait(["0xaaa", "0xbbb"])
+    final = await dai.scan_and_wait(["0xaaa", "0xbbb"])
 ```
 
 ## Multi-node
 
 ```python
-poh = PohClient(nodes=[
-    "https://miner.poh.ge",
-    "https://proofofhuman.ge",
-    "https://poh.assetux.com",
+dai = DAIClient(nodes=[
+    "https://miner.iamai.kg",
+    "https://iamai.kg",
+    "https://miner.iamai.kg",
 ])
 # Automatically picks the fastest responding node
 ```
@@ -258,7 +258,7 @@ poh = PohClient(nodes=[
 
 | Method | Description |
 |--------|-------------|
-| `get_balance(address)` | Balance in μPOH |
+| `get_balance(address)` | Balance in μDAI |
 | `get_nonce(address)` | Account nonce (+ `pending_nonce` when mempool txs reserve higher) |
 | `get_transaction_history(address, limit)` | Balance journal history |
 | `get_transactions(address)` | Raw transaction records involving an address |
@@ -266,19 +266,19 @@ poh = PohClient(nodes=[
 | `submit_transaction(tx)` | Submit signed tx |
 | `register_signing_key(addr, pub_key_pem, proof, rotation_proof?, encryption_public_key?)` | Register signing key (+ optional X25519 encryption key) |
 | `register_key_pair(key_pair, rotation_proof?)` | Register a `KeyPair`; auto-derives proof + encryption key |
-| `transfer(from, to, amount_poh, private_key_pem, fee?, memo?)` | Full transfer (POH only — use `build_transfer(currency=...)` for stablecoins) |
+| `transfer(from, to, amount_dai, private_key_pem, fee?, memo?)` | Full transfer (DAI only — use `build_transfer(currency=...)` for stablecoins) |
 
 ### Signing utilities
 
 | Function | Description |
 |----------|-------------|
 | `generate_key_pair()` | Fresh Ed25519 keypair → `(private_pem, public_pem, address)` |
-| `derive_address_from_signing_key(public_key_pem)` | Canonical `poh…` address for a signing public key |
+| `derive_address_from_signing_key(public_key_pem)` | Canonical `dai…` address for a signing public key |
 | `sign_data(message, private_key_pem)` | Sign arbitrary data → base64 |
 | `create_signing_proof(address, private_key_pem)` | Proof for key registration |
 | `create_rotation_proof(address, new_signing_public_key, existing_private_key_pem)` | Proof for replacing a registered key |
-| `build_transfer(from, to, amount_poh, nonce, fee?, memo?, currency?)` | Build unsigned tx (amount in display units of `currency`) |
-| `sign_transaction(tx, private_key_pem)` | Sign a PohTxData |
+| `build_transfer(from, to, amount_dai, nonce, fee?, memo?, currency?)` | Build unsigned tx (amount in display units of `currency`) |
+| `sign_transaction(tx, private_key_pem)` | Sign a DAITxData |
 | `compute_tx_hash(...)` | SHA-256 tx hash hex |
 | `compute_job_payment_hash(...)` | Canonical hash for a job fee payment (used internally by `submit_job`/`run_compute`) |
 | `sign_job_payment(...)` | Sign a job fee payment proof (used internally by `submit_job`/`run_compute`) |
@@ -309,7 +309,7 @@ The Python SDK does not (yet) implement some features present in
 - `chat()` — no free-form chat endpoint wrapper
 - `submit_feedback()` — no job star-rating
 - `get_assets()` — no asset-registry / gas-price endpoint wrapper
-- `get_balance()` returns only the μPOH balance (no stablecoin `assets` map)
+- `get_balance()` returns only the μDAI balance (no stablecoin `assets` map)
 - `transfer()` has no `currency` parameter — stablecoin transfers go through
   `build_transfer(currency=...)` + `submit_transaction()`
 - `TxSubmitResult` has no `idempotent` flag

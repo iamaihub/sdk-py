@@ -1,5 +1,5 @@
 """
-PoH signing and transaction utilities.
+DAI signing and transaction utilities.
 
 Requires: pip install cryptography
 """
@@ -15,12 +15,12 @@ from typing import Optional
 
 
 @dataclass
-class PohTxData:
-    """A PoH transaction, unsigned or signed."""
+class DAITxData:
+    """A DAI transaction, unsigned or signed."""
 
     from_addr: str
     to: str
-    amount: int          # μPOH (1 POH = 1_000_000_000)
+    amount: int          # μDAI (1 DAI = 1_000_000_000)
     fee: int
     nonce: int
     timestamp: int       # milliseconds since epoch
@@ -28,7 +28,7 @@ class PohTxData:
     tx_hash: Optional[str] = None
     signature: Optional[str] = None
     signing_public_key: Optional[str] = None
-    currency: Optional[str] = None   # asset ticker; None/omitted for POH
+    currency: Optional[str] = None   # asset ticker; None/omitted for DAI
 
     def to_dict(self) -> dict:
         d: dict = {
@@ -40,7 +40,7 @@ class PohTxData:
             "timestamp": self.timestamp,
             "memo":      self.memo,
         }
-        if self.currency and self.currency != "POH":
+        if self.currency and self.currency != "DAI":
             d["currency"] = self.currency
         if self.tx_hash:
             d["txHash"] = self.tx_hash
@@ -71,9 +71,9 @@ def _import_crypto():  # type: ignore[return]
 
 
 def derive_address_from_signing_key(signing_public_key: str) -> str:
-    """Derive the canonical poh address bound to an ed25519 SPKI PEM public key."""
+    """Derive the canonical dai address bound to an ed25519 SPKI PEM public key."""
     digest = hashlib.sha256(signing_public_key.encode()).hexdigest()
-    return "poh" + digest[:40]
+    return "dai" + digest[:40]
 
 
 def generate_key_pair() -> tuple[str, str, str]:
@@ -126,11 +126,11 @@ def create_rotation_proof(
 # ── Transaction helpers ───────────────────────────────────────────────────────
 
 # On-chain asset decimals — mirror of the node's /api/assets registry.
-ASSET_DECIMALS = {"POH": 9, "aiGEL": 2, "aiKGS": 2, "aiAMD": 2, "aiETB": 2, "aiBTN": 2}
+ASSET_DECIMALS = {"DAI": 9, "aiGEL": 2, "aiKGS": 2, "aiAMD": 2, "aiETB": 2, "aiBTN": 2}
 
 
 def decimals_of(currency: str | None) -> int:
-    return ASSET_DECIMALS.get(currency or "POH", 9)
+    return ASSET_DECIMALS.get(currency or "DAI", 9)
 
 
 def compute_tx_hash(
@@ -160,8 +160,8 @@ def compute_tx_hash(
         "memo":      memo,
     }
     # LOCKSTEP with the node: currency joins the preimage after memo ONLY when
-    # non-POH — a POH tx hashes byte-identically to the historical shape.
-    if currency and currency != "POH":
+    # non-DAI — a DAI tx hashes byte-identically to the historical shape.
+    if currency and currency != "DAI":
         fields["currency"] = currency
     payload = json.dumps(fields, separators=(",", ":"))
     return hashlib.sha256(payload.encode()).hexdigest()
@@ -170,27 +170,27 @@ def compute_tx_hash(
 def build_transfer(
     from_addr: str,
     to: str,
-    amount_poh: float,
+    amount_dai: float,
     nonce: int,
     fee: int = 0,
     memo: str = "",
     currency: str | None = None,
-) -> PohTxData:
-    """Build an unsigned :class:`PohTxData`.
+) -> DAITxData:
+    """Build an unsigned :class:`DAITxData`.
 
     Parameters
     ----------
-    amount_poh:
-        Amount in DISPLAY units of ``currency`` (POH by default). Scaled by the
-        asset's own decimals: POH ×1e9 (μPOH), stablecoins ×100 (2dp raw units).
+    amount_dai:
+        Amount in DISPLAY units of ``currency`` (DAI by default). Scaled by the
+        asset's own decimals: DAI ×1e9 (μDAI), stablecoins ×100 (2dp raw units).
     currency:
-        Asset ticker (aiGEL, aiKGS, …). Omit for POH.
+        Asset ticker (aiGEL, aiKGS, …). Omit for DAI.
     """
-    cur       = currency if currency and currency != "POH" else None
-    amount    = round(amount_poh * 10 ** decimals_of(cur))
+    cur       = currency if currency and currency != "DAI" else None
+    amount    = round(amount_dai * 10 ** decimals_of(cur))
     timestamp = int(time.time() * 1000)
     tx_hash   = compute_tx_hash(from_addr, to, amount, fee, nonce, timestamp, memo, cur)
-    return PohTxData(
+    return DAITxData(
         from_addr = from_addr,
         to        = to,
         amount    = amount,
@@ -203,8 +203,8 @@ def build_transfer(
     )
 
 
-def sign_transaction(tx: PohTxData, private_key_pem: str) -> PohTxData:
-    """Sign *tx* and return a new :class:`PohTxData` with ``signature`` and
+def sign_transaction(tx: DAITxData, private_key_pem: str) -> DAITxData:
+    """Sign *tx* and return a new :class:`DAITxData` with ``signature`` and
     ``signing_public_key`` populated.
 
     Raises :class:`ValueError` if ``tx.tx_hash`` is not set (call
@@ -247,8 +247,8 @@ def compute_job_payment_hash(
         "amount":           amount,
         "nonce":            nonce,
     }
-    # LOCKSTEP with the node: currency is the SIXTH key ONLY when non-POH.
-    if currency and currency != "POH":
+    # LOCKSTEP with the node: currency is the SIXTH key ONLY when non-DAI.
+    if currency and currency != "DAI":
         fields["currency"] = currency
     payload = json.dumps(fields, separators=(",", ":"))
     return hashlib.sha256(payload.encode()).hexdigest()

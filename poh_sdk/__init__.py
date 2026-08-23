@@ -1,4 +1,4 @@
-from .client import PohClient, PohError
+from .client import DAIClient, DAIError
 from .chatcrypto import (
     derive_encryption_keypair,
     is_envelope,
@@ -8,7 +8,7 @@ from .chatcrypto import (
     unseal_json,
 )
 from .signing import (
-    PohTxData,
+    DAITxData,
     build_transfer,
     compute_job_payment_hash,
     compute_tx_hash,
@@ -54,10 +54,10 @@ from .types import (
 
 __all__ = [
     # Client
-    "PohClient",
-    "PohError",
+    "DAIClient",
+    "DAIError",
     # Signing utilities
-    "PohTxData",
+    "DAITxData",
     "build_transfer",
     "compute_job_payment_hash",
     "compute_tx_hash",

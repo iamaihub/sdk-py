@@ -1,24 +1,24 @@
 """
-Proof of Human Python SDK — async + sync client.
+Decentralized Artificial Intelligence Python SDK — async + sync client.
 
 Async usage (recommended):
     import asyncio
-    from poh_sdk import PohClient
+    from poh_sdk import DAIClient
 
     # Single node (legacy):
-    async with PohClient("https://proofofhuman.ge", api_key="...") as poh:
-        res = await poh.scan("0xabc...")
+    async with DAIClient("https://iamai.kg", api_key="...") as dai:
+        res = await dai.scan("0xabc...")
 
     # Network mode — auto-picks fastest responding node:
-    async with PohClient(nodes=["https://miner.poh.ge",
-                                "https://proofofhuman.ge"]) as poh:
-        res = await poh.scan("0xabc...")
+    async with DAIClient(nodes=["https://miner.iamai.kg",
+                                "https://iamai.kg"]) as dai:
+        res = await dai.scan("0xabc...")
 
 Sync usage:
-    from poh_sdk import PohClient
+    from poh_sdk import DAIClient
 
-    poh = PohClient.sync("https://proofofhuman.ge")
-    res = poh.scan("0xabc...")
+    dai = DAIClient.sync("https://iamai.kg")
+    res = dai.scan("0xabc...")
 """
 from __future__ import annotations
 
@@ -57,13 +57,12 @@ from .types import (
     TxSubmitResult,
     WalletBalance,
 )
-from .signing import PohTxData, sign_job_payment
+from .signing import DAITxData, sign_job_payment
 
 # Default network nodes used when neither base_url nor nodes is provided.
 DEFAULT_NODES: List[str] = [
-    "https://miner.poh.ge",
-    "https://proofofhuman.ge",
-    "https://poh.assetux.com",
+    "https://miner.iamai.kg",
+    "https://iamai.kg",
 ]
 
 
@@ -98,8 +97,8 @@ async def _pick_fastest(nodes: List[str]) -> str:
     return nodes[0]  # fallback
 
 
-class PohError(Exception):
-    """Raised when the POH API returns a non-2xx response."""
+class DAIError(Exception):
+    """Raised when the DAI API returns a non-2xx response."""
 
     def __init__(self, message: str, status: int, body: object = None) -> None:
         super().__init__(message)
@@ -108,12 +107,12 @@ class PohError(Exception):
         self.body = body
 
     def __repr__(self) -> str:
-        return f"PohError(status={self.status}, message={str(self)!r})"
+        return f"DAIError(status={self.status}, message={str(self)!r})"
 
 
-class PohClient:
+class DAIClient:
     """
-    Async Proof of Human API client.
+    Async Decentralized Artificial Intelligence API client.
 
     Use as an async context manager or call :meth:`aclose` when done.
     For one-off synchronous use, see :meth:`sync`.
@@ -121,7 +120,7 @@ class PohClient:
     Parameters
     ----------
     base_url:
-        Single-node base URL (legacy), e.g. ``"https://proofofhuman.ge"``.
+        Single-node base URL (legacy), e.g. ``"https://iamai.kg"``.
         Takes precedence over *nodes* when provided.
     nodes:
         List of network node URLs to probe. The client races health-checks and
@@ -171,7 +170,7 @@ class PohClient:
             timeout  = timeout,
         )
 
-    async def __aenter__(self) -> "PohClient":
+    async def __aenter__(self) -> "DAIClient":
         if not self._resolved_url and self._nodes:
             await self._resolve_node()
         return self
@@ -226,7 +225,7 @@ class PohClient:
         base = self._resolved_url or self._nodes[0]
         if self._is_loopback(base):
             return base
-        raise PohError(
+        raise DAIError(
             'This operation requires a local miner node. Pass local_base_url="http://127.0.0.1:3456".',
             403,
         )
@@ -237,7 +236,7 @@ class PohClient:
         try:
             res = await self._client.request(method, url, **kwargs)
         except httpx.TimeoutException as exc:
-            raise PohError("Request timed out", 408) from exc
+            raise DAIError("Request timed out", 408) from exc
 
         if res.is_error:
             parsed = None
@@ -246,7 +245,7 @@ class PohClient:
                 msg = parsed.get("error", res.text) if isinstance(parsed, dict) else res.text
             except Exception:
                 msg = res.text or f"HTTP {res.status_code}"
-            raise PohError(str(msg), res.status_code, parsed)
+            raise DAIError(str(msg), res.status_code, parsed)
 
         return res.json()
 
@@ -315,7 +314,7 @@ class PohClient:
                 return job
             if time.monotonic() + opts.interval > deadline:
                 raise TimeoutError(
-                    f"POH job '{job_id}' did not complete within {opts.timeout}s"
+                    f"DAI job '{job_id}' did not complete within {opts.timeout}s"
                 )
             await asyncio.sleep(opts.interval)
 
@@ -330,7 +329,7 @@ class PohClient:
 
         Example::
 
-            async for snap in poh.watch_job(job_id):
+            async for snap in dai.watch_job(job_id):
                 print(f"{snap.percent:.0f}% ({snap.done}/{snap.total})")
         """
         opts     = options or PollOptions()
@@ -343,7 +342,7 @@ class PohClient:
                 return
             if time.monotonic() + opts.interval > deadline:
                 raise TimeoutError(
-                    f"POH job '{job_id}' did not complete within {opts.timeout}s"
+                    f"DAI job '{job_id}' did not complete within {opts.timeout}s"
                 )
             await asyncio.sleep(opts.interval)
 
@@ -377,7 +376,7 @@ class PohClient:
 
         Example::
 
-            verdict = await poh.poll_brain_verdict(scan.brain_key)
+            verdict = await dai.poll_brain_verdict(scan.brain_key)
             print(verdict.verdict, verdict.confidence)
         """
         opts     = options or BrainPollOptions()
@@ -406,7 +405,7 @@ class PohClient:
 
         Example::
 
-            sv = await poh.scan_and_verdict("0xabc...")
+            sv = await dai.scan_and_verdict("0xabc...")
             print(sv.verdict.verdict, sv.verdict.confidence)
         """
         scan = await self.scan(input, scan_options)
@@ -442,7 +441,7 @@ class PohClient:
         Returns immediately with an :class:`AskJobRef`; use :meth:`poll_job_result`
         or :meth:`ask_and_wait` to get the answer.
 
-        Raises :class:`PohError` (422) if no skill matches the question.
+        Raises :class:`DAIError` (422) if no skill matches the question.
 
         Skill jobs always require a fee — pass ``budget``, ``wallet_address``, and
         ``private_key_pem`` so the request can be signed. The node verifies the
@@ -450,13 +449,13 @@ class PohClient:
 
         Example::
 
-            ref = await poh.submit_job("What does vitalik.eth write on Paragraph?",
-                AskOptions(budget=0.5, wallet_address="poh...", private_key_pem=my_key))
-            result = await poh.poll_job_result(ref.job_id)
+            ref = await dai.submit_job("What does vitalik.eth write on Paragraph?",
+                AskOptions(budget=0.5, wallet_address="dai...", private_key_pem=my_key))
+            result = await dai.poll_job_result(ref.job_id)
         """
         opts      = options or AskOptions()
         from .signing import decimals_of
-        fee_currency = opts.currency if getattr(opts, "currency", None) and opts.currency != "POH" else None
+        fee_currency = opts.currency if getattr(opts, "currency", None) and opts.currency != "DAI" else None
         max_budget = round(opts.budget * 10 ** decimals_of(fee_currency))
 
         # 1. Route to a skill
@@ -466,14 +465,14 @@ class PohClient:
         })
         rtype = route.get("type")
         if rtype in ("cascade", "tasks", "dataset", "hf-model", "sequence"):
-            raise PohError(
+            raise DAIError(
                 f'Route type "{rtype}" is free (task cascade / dataset / media). '
-                "Use poh.chat() instead of submit_job().",
+                "Use dai.chat() instead of submit_job().",
                 422,
                 route,
             )
         if rtype != "skill" or not route.get("skillId"):
-            raise PohError(
+            raise DAIError(
                 route.get("reason") or f"No skill matched: {question!r}", 422
             )
 
@@ -494,7 +493,7 @@ class PohClient:
 
         if max_budget > 0:
             if not requester_address or not opts.private_key_pem:
-                raise PohError(
+                raise DAIError(
                     "submit_job: wallet_address and private_key_pem are required when "
                     "budget > 0 — skill jobs always require a signed fee.",
                     402,
@@ -516,20 +515,20 @@ class PohClient:
 
         Example::
 
-            ref = await poh.run_compute("Summarize the top 5 rows", ComputeOptions(
+            ref = await dai.run_compute("Summarize the top 5 rows", ComputeOptions(
                 model="llama3.1:8b", dataset="some-org/some-dataset",
                 budget=0.5, wallet_address=my_address, private_key_pem=my_key,
             ))
-            result = await poh.poll_job_result(ref.job_id)
+            result = await dai.poll_job_result(ref.job_id)
         """
         if not (options.budget > 0):
-            raise PohError("run_compute: budget must be > 0 — compute jobs always require a fee", 402)
+            raise DAIError("run_compute: budget must be > 0 — compute jobs always require a fee", 402)
         if not prompt and not options.attachments:
-            raise PohError("run_compute: prompt or attachments required", 400)
+            raise DAIError("run_compute: prompt or attachments required", 400)
 
         job_id     = options.job_id or f"job-{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
         from .signing import decimals_of
-        fee_currency = options.currency if getattr(options, "currency", None) and options.currency != "POH" else None
+        fee_currency = options.currency if getattr(options, "currency", None) and options.currency != "DAI" else None
         max_budget = round(options.budget * 10 ** decimals_of(fee_currency))
 
         miner_info = await self.get_miner_info()
@@ -575,12 +574,12 @@ class PohClient:
         Attachments ≤1 MB: text inlined, images use a vision model path.
 
         On HTTP 412 with ``code == "HF_DATASET_DOWNLOAD_REQUIRED"``, raises
-        :class:`PohError` whose ``.body`` has ``datasetId`` — call
+        :class:`DAIError` whose ``.body`` has ``datasetId`` — call
         :meth:`download_dataset` then retry with ``ChatOptions(dataset_id=...)``.
         """
         opts = options or ChatOptions()
         if not message and not opts.attachments:
-            raise PohError("chat: message or attachments required", 400)
+            raise DAIError("chat: message or attachments required", 400)
         body: dict = {
             "message": message or "Please analyze the attached file(s).",
             "history": opts.history or [],
@@ -607,7 +606,7 @@ class PohClient:
     async def download_dataset(self, dataset_id: str) -> dict:
         """Download + install a Hugging Face dataset on the miner (row-capped)."""
         if not dataset_id:
-            raise PohError("download_dataset: dataset_id required", 400)
+            raise DAIError("download_dataset: dataset_id required", 400)
         return await self._request(
             "POST", f"/api/hf-dataset/{quote(dataset_id)}/download"
         )
@@ -615,7 +614,7 @@ class PohClient:
     async def delete_dataset(self, dataset_id: str) -> dict:
         """Remove an installed HF dataset from the miner."""
         if not dataset_id:
-            raise PohError("delete_dataset: dataset_id required", 400)
+            raise DAIError("delete_dataset: dataset_id required", 400)
         return await self._request("DELETE", f"/api/hf-dataset/{quote(dataset_id)}")
 
     async def get_mcp_status(self) -> dict:
@@ -638,7 +637,7 @@ class PohClient:
         try:
             res = await self._client.get(f"/job/{quote(job_id)}/result")
         except httpx.TimeoutException as exc:
-            raise PohError("Request timed out", 408) from exc
+            raise DAIError("Request timed out", 408) from exc
 
         if res.status_code == 202:
             return AskJobResult(job_id=job_id, status="computing")
@@ -648,7 +647,7 @@ class PohClient:
                 msg = res.json().get("error", res.text)
             except Exception:
                 msg = res.text or f"HTTP {res.status_code}"
-            raise PohError(str(msg), res.status_code)
+            raise DAIError(str(msg), res.status_code)
 
         return AskJobResult.from_dict(res.json())
 
@@ -670,7 +669,7 @@ class PohClient:
                 return await self.get_job_result(job_id)
             if time.monotonic() + opts.interval > deadline:
                 raise TimeoutError(
-                    f"POH job '{job_id}' did not complete within {opts.timeout}s"
+                    f"DAI job '{job_id}' did not complete within {opts.timeout}s"
                 )
             await asyncio.sleep(opts.interval)
 
@@ -684,9 +683,9 @@ class PohClient:
 
         Example::
 
-            result = await poh.ask_and_wait(
+            result = await dai.ask_and_wait(
                 "What does vitalik.eth write about on Paragraph?",
-                AskOptions(budget=0.5, wallet_address="poh..."),
+                AskOptions(budget=0.5, wallet_address="dai..."),
             )
             print(result.nl_response or result.output)
         """
@@ -720,7 +719,7 @@ class PohClient:
     # ── Wallet / blockchain ───────────────────────────────────────────────────
 
     async def get_balance(self, address: str) -> WalletBalance:
-        """Return the POH balance for *address* (balance is in μPOH; divide by 1e9 for POH)."""
+        """Return the DAI balance for *address* (balance is in μDAI; divide by 1e9 for DAI)."""
         d = await self._request("GET", f"/api/wallet/balance?address={quote(address)}")
         return WalletBalance(address=d["address"], balance=d["balance"])
 
@@ -757,8 +756,8 @@ class PohClient:
         """Return transactions currently sitting in the miner's queue."""
         return PendingTxResult.from_dict(await self._request("GET", "/api/tx/pending"))
 
-    async def submit_transaction(self, tx: "PohTxData") -> TxSubmitResult:
-        """Submit a signed :class:`~poh_sdk.signing.PohTxData` to the network."""
+    async def submit_transaction(self, tx: "DAITxData") -> TxSubmitResult:
+        """Submit a signed :class:`~poh_sdk.signing.DAITxData` to the network."""
         return TxSubmitResult.from_dict(
             await self._request("POST", "/api/tx/submit", json=tx.to_dict())
         )
@@ -812,24 +811,24 @@ class PohClient:
         self,
         from_addr: str,
         to: str,
-        amount_poh: float,
+        amount_dai: float,
         private_key_pem: str,
         fee: int = 0,
         memo: str = "",
     ) -> TxSubmitResult:
-        """Build, sign, and submit a POH transfer in one call.
+        """Build, sign, and submit a DAI transfer in one call.
 
         Parameters
         ----------
-        amount_poh:
-            Amount in POH (not μPOH). Converted internally.
+        amount_dai:
+            Amount in DAI (not μDAI). Converted internally.
         private_key_pem:
             PKCS8 PEM-encoded Ed25519 private key used to sign the transaction.
         """
         from .signing import build_transfer, sign_transaction
         nonce_resp = await self.get_nonce(from_addr)
         next_nonce = (nonce_resp.pending_nonce if nonce_resp.pending_nonce is not None else nonce_resp.nonce) + 1
-        tx         = build_transfer(from_addr, to, amount_poh, next_nonce, fee, memo)
+        tx         = build_transfer(from_addr, to, amount_dai, next_nonce, fee, memo)
         signed     = sign_transaction(tx, private_key_pem)
         return await self.submit_transaction(signed)
 
@@ -845,17 +844,17 @@ class PohClient:
         api_key:        Optional[str] = None,
         wallet_address: Optional[str] = None,
         timeout:        float         = 30.0,
-    ) -> "_SyncPohClient":
+    ) -> "_SyncDAIClient":
         """Return a synchronous wrapper around the async client.
 
         Example::
 
-            poh = PohClient.sync("https://proofofhuman.ge")
+            dai = DAIClient.sync("https://iamai.kg")
             # or network mode:
-            poh = PohClient.sync(nodes=["https://miner.poh.ge"])
-            res = poh.scan("0xabc...")
+            dai = DAIClient.sync(nodes=["https://miner.iamai.kg"])
+            res = dai.scan("0xabc...")
         """
-        return _SyncPohClient(
+        return _SyncDAIClient(
             base_url        = base_url,
             nodes           = nodes,
             local_base_url  = local_base_url,
@@ -865,7 +864,7 @@ class PohClient:
         )
 
 
-class _SyncPohClient:
+class _SyncDAIClient:
     """Synchronous wrapper that runs an event loop internally."""
 
     def __init__(
@@ -880,8 +879,8 @@ class _SyncPohClient:
     def _run(self, coro):  # type: ignore[no-untyped-def]
         return asyncio.get_event_loop().run_until_complete(coro)
 
-    def _client(self) -> PohClient:
-        return PohClient(**self._kwargs)  # type: ignore[arg-type]
+    def _client(self) -> DAIClient:
+        return DAIClient(**self._kwargs)  # type: ignore[arg-type]
 
     def scan(self, input: str, options: Optional[ScanOptions] = None) -> ScanResult:
         async def _go():
@@ -1044,7 +1043,7 @@ class _SyncPohClient:
                 return await c.get_pending_transactions()
         return self._run(_go())
 
-    def submit_transaction(self, tx: "PohTxData") -> "TxSubmitResult":
+    def submit_transaction(self, tx: "DAITxData") -> "TxSubmitResult":
         async def _go():
             async with self._client() as c:
                 return await c.submit_transaction(tx)
@@ -1068,12 +1067,12 @@ class _SyncPohClient:
         self,
         from_addr: str,
         to: str,
-        amount_poh: float,
+        amount_dai: float,
         private_key_pem: str,
         fee: int = 0,
         memo: str = "",
     ) -> "TxSubmitResult":
         async def _go():
             async with self._client() as c:
-                return await c.transfer(from_addr, to, amount_poh, private_key_pem, fee, memo)
+                return await c.transfer(from_addr, to, amount_dai, private_key_pem, fee, memo)
         return self._run(_go())

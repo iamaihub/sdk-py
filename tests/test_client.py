@@ -5,10 +5,10 @@ import pytest
 import respx
 from httpx import Response
 
-from poh_sdk import PohClient, PohError, PollOptions, ScanResult, JobStatus
+from poh_sdk import DAIClient, DAIError, PollOptions, ScanResult, JobStatus
 
 
-BASE = "http://mock-poh"
+BASE = "http://mock-dai"
 
 # ── scan ──────────────────────────────────────────────────────────────────────
 
@@ -18,22 +18,22 @@ async def test_scan_returns_result():
         respx.post(f"{BASE}/checker").mock(return_value=Response(200, json={
             "result": True, "brainKey": "bk1", "freeScansLeft": 9
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            res = await poh.scan("0xabc")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            res = await dai.scan("0xabc")
     assert res.result is True
     assert res.brain_key == "bk1"
     assert res.free_scans_left == 9
 
 
 @pytest.mark.asyncio
-async def test_scan_raises_poh_error_on_4xx():
+async def test_scan_raises_dai_error_on_4xx():
     with respx.mock:
         respx.post(f"{BASE}/checker").mock(return_value=Response(
             401, json={"error": "unauthorized"}
         ))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            with pytest.raises(PohError) as exc_info:
-                await poh.scan("0xabc")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            with pytest.raises(DAIError) as exc_info:
+                await dai.scan("0xabc")
     assert exc_info.value.status == 401
     assert "unauthorized" in str(exc_info.value)
 
@@ -62,10 +62,10 @@ async def test_poll_job_resolves_on_done():
         }))
         respx.get(f"{BASE}/checker/job/j1").mock(side_effect=side_effect)
 
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            bulk = await poh.scan_bulk(["0xaaa","0xbbb"])
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            bulk = await dai.scan_bulk(["0xaaa","0xbbb"])
             opts = PollOptions(interval=0.01)
-            done = await poh.poll_job(bulk.job_id, opts)
+            done = await dai.poll_job(bulk.job_id, opts)
 
     assert done.status == "done"
     assert done.percent == 100
@@ -79,9 +79,9 @@ async def test_poll_job_raises_on_timeout():
             "jobId":"jx","status":"processing","total":1,"done":0,"percent":0,
             "results":[],"errors":[],"createdAt":""
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             with pytest.raises(TimeoutError):
-                await poh.poll_job("jx", PollOptions(interval=0.05, timeout=0.06))
+                await dai.poll_job("jx", PollOptions(interval=0.05, timeout=0.06))
 
 
 @pytest.mark.asyncio
@@ -100,8 +100,8 @@ async def test_watch_job_yields_all_snapshots():
 
     with respx.mock:
         respx.get(f"{BASE}/checker/job/jw").mock(side_effect=side)
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            seen = [snap.percent async for snap in poh.watch_job("jw", PollOptions(interval=0.01))]
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            seen = [snap.percent async for snap in dai.watch_job("jw", PollOptions(interval=0.01))]
 
     assert seen == [33.0, 66.0, 100.0]
 
@@ -110,9 +110,9 @@ async def test_watch_job_yields_all_snapshots():
 
 @pytest.mark.asyncio
 async def test_scan_bulk_rejects_empty_list():
-    async with PohClient(BASE, local_base_url=BASE) as poh:
+    async with DAIClient(BASE, local_base_url=BASE) as dai:
         with pytest.raises(ValueError):
-            await poh.scan_bulk([])
+            await dai.scan_bulk([])
 
 
 # ── methods ───────────────────────────────────────────────────────────────────
@@ -123,8 +123,8 @@ async def test_get_methods_returns_list():
         respx.get(f"{BASE}/verifyer").mock(return_value=Response(200, json=[
             {"id":"m1","type":"evm","description":"ETH balance","score":42.0}
         ]))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            methods = await poh.get_methods()
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            methods = await dai.get_methods()
     assert len(methods) == 1
     assert methods[0].id == "m1"
     assert methods[0].type == "evm"
@@ -136,8 +136,8 @@ async def test_get_method_returns_single():
         respx.get(f"{BASE}/verifyer/m2").mock(return_value=Response(200, json={
             "id":"m2","type":"solana","description":"SOL stake","score":3.0
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            m = await poh.get_method("m2")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            m = await dai.get_method("m2")
     assert m.id == "m2"
     assert m.type == "solana"
 
@@ -150,8 +150,8 @@ async def test_get_brain_verdict_done():
         respx.get(f"{BASE}/checker/brain/bk-1").mock(return_value=Response(200, json={
             "status": "done", "verdict": "HUMAN", "confidence": 0.91, "reasoning": "active"
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            v = await poh.get_brain_verdict("bk-1")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            v = await dai.get_brain_verdict("bk-1")
     assert v.status == "done"
     assert v.verdict == "HUMAN"
     assert v.confidence == pytest.approx(0.91)
@@ -172,9 +172,9 @@ async def test_poll_brain_verdict_resolves_after_pending():
 
     with respx.mock:
         respx.get(f"{BASE}/checker/brain/bk-2").mock(side_effect=side)
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             from poh_sdk.types import BrainPollOptions
-            v = await poh.poll_brain_verdict("bk-2", BrainPollOptions(interval=0.01))
+            v = await dai.poll_brain_verdict("bk-2", BrainPollOptions(interval=0.01))
     assert v.status == "done"
     assert v.verdict == "AI"
 
@@ -188,9 +188,9 @@ async def test_scan_and_verdict_returns_scan_and_verdict():
         respx.get(f"{BASE}/checker/brain/bk-3").mock(return_value=Response(200, json={
             "status": "done", "verdict": "HUMAN", "confidence": 0.99
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             from poh_sdk.types import BrainPollOptions
-            sv = await poh.scan_and_verdict("0xabc", brain_options=BrainPollOptions(interval=0.01))
+            sv = await dai.scan_and_verdict("0xabc", brain_options=BrainPollOptions(interval=0.01))
     assert sv.scan.result is True
     assert sv.verdict.verdict == "HUMAN"
 
@@ -201,8 +201,8 @@ async def test_scan_and_verdict_returns_not_found_when_no_brain_key():
         respx.post(f"{BASE}/checker").mock(return_value=Response(200, json={
             "result": False, "freeScansLeft": 2
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            sv = await poh.scan_and_verdict("0xabc")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            sv = await dai.scan_and_verdict("0xabc")
     assert sv.verdict.status == "not_found"
 
 
@@ -218,9 +218,9 @@ async def test_submit_job_routes_and_returns_job_ref():
         respx.post(f"{BASE}/job").mock(return_value=Response(200, json={
             "jobId": "jnl-1", "status": "queued"
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             from poh_sdk.types import AskOptions
-            ref = await poh.submit_job("Summarise this", AskOptions(budget=0))
+            ref = await dai.submit_job("Summarise this", AskOptions(budget=0))
     assert ref.job_id == "jnl-1"
 
 
@@ -230,10 +230,10 @@ async def test_submit_job_raises_when_budget_positive_without_private_key():
         respx.post(f"{BASE}/chat/route").mock(return_value=Response(200, json={
             "type": "skill", "skillId": "sk-sum", "input": {}
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             from poh_sdk.types import AskOptions
-            with pytest.raises(PohError) as exc_info:
-                await poh.submit_job("Summarise this", AskOptions(budget=0.5, wallet_address="pohAlice"))
+            with pytest.raises(DAIError) as exc_info:
+                await dai.submit_job("Summarise this", AskOptions(budget=0.5, wallet_address="daiAlice"))
     assert exc_info.value.status == 402
 
 
@@ -252,22 +252,22 @@ async def test_submit_job_signs_a_nonce_bound_payment_proof_when_budget_positive
             "type": "skill", "skillId": "sk-sum", "input": {}
         }))
         respx.get(f"{BASE}/api/miner/info").mock(return_value=Response(200, json={
-            "minerAddress": "pohMiner", "gasPrice": 1, "model": "qwen2.5:1.5b",
+            "minerAddress": "daiMiner", "gasPrice": 1, "model": "qwen2.5:1.5b",
             "queueLength": 0, "reputation": 1.0,
         }))
         respx.get(f"{BASE}/api/wallet/nonce").mock(return_value=Response(200, json={
-            "address": "pohAlice", "nonce": 3,
+            "address": "daiAlice", "nonce": 3,
         }))
         respx.post(f"{BASE}/job").mock(side_effect=capture_job)
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             from poh_sdk.types import AskOptions
-            ref = await poh.submit_job("Summarise this", AskOptions(
-                budget=0.5, wallet_address="pohAlice", private_key_pem=priv,
+            ref = await dai.submit_job("Summarise this", AskOptions(
+                budget=0.5, wallet_address="daiAlice", private_key_pem=priv,
             ))
     assert ref.job_id == "jnl-1"
     body = captured["body"]
     assert body["maxBudget"] == 500_000_000
-    assert body["requesterAddress"] == "pohAlice"
+    assert body["requesterAddress"] == "daiAlice"
     assert body["paymentTx"]["txHash"]
     assert body["paymentTx"]["signature"]
 
@@ -278,10 +278,10 @@ async def test_submit_job_raises_when_no_skill_matched():
         respx.post(f"{BASE}/chat/route").mock(return_value=Response(200, json={
             "type": "chat", "reason": "No skill matched"
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            from poh_sdk import PohError
-            with pytest.raises(PohError) as exc_info:
-                await poh.submit_job("random question")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            from poh_sdk import DAIError
+            with pytest.raises(DAIError) as exc_info:
+                await dai.submit_job("random question")
     assert exc_info.value.status == 422
 
 
@@ -290,10 +290,10 @@ async def test_run_compute_raises_when_budget_not_positive():
     from poh_sdk.signing import generate_key_pair
     from poh_sdk.types import ComputeOptions
     priv, _, _ = generate_key_pair()
-    async with PohClient(BASE, local_base_url=BASE) as poh:
-        with pytest.raises(PohError) as exc_info:
-            await poh.run_compute("hi", ComputeOptions(
-                model="qwen2.5:1.5b", budget=0, wallet_address="pohAlice", private_key_pem=priv,
+    async with DAIClient(BASE, local_base_url=BASE) as dai:
+        with pytest.raises(DAIError) as exc_info:
+            await dai.run_compute("hi", ComputeOptions(
+                model="qwen2.5:1.5b", budget=0, wallet_address="daiAlice", private_key_pem=priv,
             ))
     assert exc_info.value.status == 402
 
@@ -311,17 +311,17 @@ async def test_run_compute_signs_payment_and_posts_model_dataset():
 
     with respx.mock:
         respx.get(f"{BASE}/api/miner/info").mock(return_value=Response(200, json={
-            "minerAddress": "pohMiner", "gasPrice": 1, "model": "qwen2.5:1.5b",
+            "minerAddress": "daiMiner", "gasPrice": 1, "model": "qwen2.5:1.5b",
             "queueLength": 0, "reputation": 1.0,
         }))
         respx.get(f"{BASE}/api/wallet/nonce").mock(return_value=Response(200, json={
-            "address": "pohAlice", "nonce": 7,
+            "address": "daiAlice", "nonce": 7,
         }))
         respx.post(f"{BASE}/job").mock(side_effect=capture_job)
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            ref = await poh.run_compute("Summarize the top rows", ComputeOptions(
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            ref = await dai.run_compute("Summarize the top rows", ComputeOptions(
                 model="llama3.1:8b", dataset="some-org/some-dataset",
-                budget=0.5, wallet_address="pohAlice", private_key_pem=priv,
+                budget=0.5, wallet_address="daiAlice", private_key_pem=priv,
             ))
     assert ref.job_id == "jc-1"
     body = captured["body"]
@@ -339,8 +339,8 @@ async def test_get_job_status_returns_status():
         respx.get(f"{BASE}/job/jnl-1/status").mock(return_value=Response(200, json={
             "jobId": "jnl-1", "status": "computing"
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            s = await poh.get_job_status("jnl-1")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            s = await dai.get_job_status("jnl-1")
     assert s.status == "computing"
 
 
@@ -351,8 +351,8 @@ async def test_get_job_result_parses_completed_result():
             "jobId": "jnl-1",
             "profile": {"skillOutput": {"answer": 42}, "skillId": "sk-1", "tokensUsed": 10, "nlResponse": "The answer is 42."}
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            r = await poh.get_job_result("jnl-1")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            r = await dai.get_job_result("jnl-1")
     assert r.job_id == "jnl-1"
     assert r.status == "done"
     assert r.nl_response == "The answer is 42."
@@ -376,9 +376,9 @@ async def test_poll_job_result_polls_status_then_fetches_result():
             "jobId": "jnl-2",
             "profile": {"nlResponse": "Done!", "skillId": "sk-1", "tokensUsed": 5, "skillOutput": None}
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             from poh_sdk.types import PollOptions
-            r = await poh.poll_job_result("jnl-2", PollOptions(interval=0.01))
+            r = await dai.poll_job_result("jnl-2", PollOptions(interval=0.01))
     assert r.nl_response == "Done!"
 
 
@@ -394,9 +394,9 @@ async def test_ask_and_wait_routes_submits_and_polls():
             "jobId": "jnl-3",
             "profile": {"nlResponse": "Answer", "skillId": "sk-1", "tokensUsed": 8, "skillOutput": None}
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
             from poh_sdk.types import AskOptions, PollOptions
-            r = await poh.ask_and_wait("What is 2+2?", AskOptions(), PollOptions(interval=0.01))
+            r = await dai.ask_and_wait("What is 2+2?", AskOptions(), PollOptions(interval=0.01))
     assert r.nl_response == "Answer"
 
 
@@ -408,8 +408,8 @@ async def test_get_node_info_returns_metadata():
         respx.get(f"{BASE}/healthz").mock(return_value=Response(200, json={
             "status": "ok", "nodeId": "node-42", "version": "1.2.0", "peers": 3
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            info = await poh.get_node_info()
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            info = await dai.get_node_info()
     assert info.node_id == "node-42"
     assert info.version == "1.2.0"
     assert info.peers == 3
@@ -421,8 +421,8 @@ async def test_list_skills_returns_array():
         respx.get(f"{BASE}/api/skills").mock(return_value=Response(200, json=[
             {"id": "sk-1", "description": "Summariser", "triggers": ["summarise"]}
         ]))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            skills = await poh.list_skills()
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            skills = await dai.list_skills()
     assert len(skills) == 1
     assert skills[0].id == "sk-1"
 
@@ -431,26 +431,26 @@ async def test_list_skills_returns_array():
 async def test_get_miner_info_returns_miner_metadata():
     with respx.mock:
         respx.get(f"{BASE}/api/miner/info").mock(return_value=Response(200, json={
-            "minerAddress": "poh-miner-1", "gasPrice": 1000, "model": "llama-3",
+            "minerAddress": "dai-miner-1", "gasPrice": 1000, "model": "llama-3",
             "queueLength": 2, "reputation": 4.5
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            info = await poh.get_miner_info()
-    assert info.miner_address == "poh-miner-1"
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            info = await dai.get_miner_info()
+    assert info.miner_address == "dai-miner-1"
     assert info.model == "llama-3"
 
 
 # ── wallet / blockchain ───────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_get_balance_returns_μpoh():
+async def test_get_balance_returns_μdai():
     with respx.mock:
         respx.get(f"{BASE}/api/wallet/balance").mock(return_value=Response(200, json={
-            "address": "poh123", "balance": 5_000_000_000
+            "address": "dai123", "balance": 5_000_000_000
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            bal = await poh.get_balance("poh123")
-    assert bal.address == "poh123"
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            bal = await dai.get_balance("dai123")
+    assert bal.address == "dai123"
     assert bal.balance == 5_000_000_000
 
 
@@ -458,11 +458,11 @@ async def test_get_balance_returns_μpoh():
 async def test_get_nonce_returns_current_nonce():
     with respx.mock:
         respx.get(f"{BASE}/api/wallet/nonce").mock(return_value=Response(200, json={
-            "address": "poh123", "nonce": 7
+            "address": "dai123", "nonce": 7
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            n = await poh.get_nonce("poh123")
-    assert n.address == "poh123"
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            n = await dai.get_nonce("dai123")
+    assert n.address == "dai123"
     assert n.nonce == 7
 
 
@@ -470,12 +470,12 @@ async def test_get_nonce_returns_current_nonce():
 async def test_get_transaction_history_returns_entries():
     with respx.mock:
         respx.get(f"{BASE}/api/wallet/history").mock(return_value=Response(200, json={
-            "address": "poh123",
+            "address": "dai123",
             "entries": [{"height": 100, "delta": 1_000_000_000, "txHash": "abc", "ts": 1700000000, "label": "transfer"}]
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            hist = await poh.get_transaction_history("poh123")
-    assert hist.address == "poh123"
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            hist = await dai.get_transaction_history("dai123")
+    assert hist.address == "dai123"
     assert len(hist.entries) == 1
     assert hist.entries[0].delta == 1_000_000_000
     assert hist.entries[0].label == "transfer"
@@ -487,23 +487,23 @@ async def test_get_pending_transactions_returns_queue():
         respx.get(f"{BASE}/api/tx/pending").mock(return_value=Response(200, json={
             "pending": [], "count": 0
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            p = await poh.get_pending_transactions()
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            p = await dai.get_pending_transactions()
     assert p.count == 0
 
 
 @pytest.mark.asyncio
 async def test_submit_transaction_posts_and_returns_tx_hash():
-    from poh_sdk.signing import PohTxData
+    from poh_sdk.signing import DAITxData
     with respx.mock:
         respx.post(f"{BASE}/api/tx/submit").mock(return_value=Response(200, json={
             "ok": True, "txHash": "cafebabe", "queueSize": 1
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            tx = PohTxData(from_addr="pohA", to="pohB", amount=1_000_000_000,
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            tx = DAITxData(from_addr="daiA", to="daiB", amount=1_000_000_000,
                            fee=0, nonce=1, timestamp=1700000000000, memo="",
                            tx_hash="cafebabe", signature="sig", signing_public_key="pub")
-            result = await poh.submit_transaction(tx)
+            result = await dai.submit_transaction(tx)
     assert result.tx_hash == "cafebabe"
     assert result.ok is True
 
@@ -514,8 +514,8 @@ async def test_register_signing_key_posts_key_and_proof():
         respx.post(f"{BASE}/api/wallet/register-key").mock(return_value=Response(200, json={
             "success": True
         }))
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            res = await poh.register_signing_key("pohA", "pubkey-pem", "proof-b64")
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            res = await dai.register_signing_key("daiA", "pubkey-pem", "proof-b64")
     assert res.get("success") is True
 
 
@@ -539,7 +539,7 @@ async def test_scan_and_wait_combines_bulk_and_poll():
             "jobId": "j-sw", "status": "queued", "total": 1, "pollUrl": "/checker/job/j-sw", "freeScansLeft": 4
         }))
         respx.get(f"{BASE}/checker/job/j-sw").mock(side_effect=job_side)
-        async with PohClient(BASE, local_base_url=BASE) as poh:
-            done = await poh.scan_and_wait(["0xabc"], poll_options=PollOptions(interval=0.01))
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            done = await dai.scan_and_wait(["0xabc"], poll_options=PollOptions(interval=0.01))
     assert done.status == "done"
     assert done.percent == 100.0

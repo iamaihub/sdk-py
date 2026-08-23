@@ -1,12 +1,12 @@
 """
-chat-crypto — portable public-job chat encryption for the POH Python SDK.
+chat-crypto — portable public-job chat encryption for the DAI Python SDK.
 
 Public compute jobs are raced by miners the requester doesn't control, so the on-chain
 record of the prompt/reply is sealed to the requester's X25519 key:
 
     X25519 (ECDH) -> HKDF-SHA256 -> AES-256-GCM
 
-Byte-identical to the node reference (poh-miner ``src/security/chat-crypto.js``,
+Byte-identical to the node reference (dai-miner ``src/security/chat-crypto.js``,
 verified round-trip) and the JS/Rust SDKs. See CHAT-CRYPTO.md for the wire format.
 
 Requires: pip install cryptography
@@ -18,8 +18,8 @@ import json
 import os
 from typing import Any, Dict, Union
 
-_SEAL_INFO = b"poh-chat-seal-v1"
-_SCALAR_INFO = b"poh-x25519-v1"
+_SEAL_INFO = b"dai-chat-seal-v1"
+_SCALAR_INFO = b"dai-x25519-v1"
 
 
 def _import_crypto():

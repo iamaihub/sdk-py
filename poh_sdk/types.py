@@ -149,7 +149,7 @@ class BrainPollOptions:
 
 @dataclass
 class ScanWithVerdict:
-    """Combined result of :meth:`PohClient.scan_and_verdict`."""
+    """Combined result of :meth:`DAIClient.scan_and_verdict`."""
     scan: "ScanResult"
     verdict: "BrainVerdict"
 
@@ -208,7 +208,7 @@ class Method:
 class AskOptions:
     """Options for submitting a natural language job to the network."""
     budget:         float        = 0.0
-    """Budget in POH units (e.g. 0.5 = 0.5 POH). Required for skill jobs."""
+    """Budget in DAI units (e.g. 0.5 = 0.5 DAI). Required for skill jobs."""
     wallet_address: Optional[str] = None
     """Wallet address to charge the budget from. Required when budget > 0."""
     private_key_pem: Optional[str] = None
@@ -216,7 +216,7 @@ class AskOptions:
     budget > 0 — skill jobs always require a fee, and the node rejects the job
     outright without a valid signed payment proof."""
     currency: Optional[str] = None
-    """Fee currency ticker (aiGEL, aiKGS, …). None = POH. `budget` is denominated
+    """Fee currency ticker (aiGEL, aiKGS, …). None = DAI. `budget` is denominated
     in this currency's display units; the miner receives exactly this currency."""
 
 
@@ -254,7 +254,7 @@ class ComputeOptions:
     model: str
     """Which model to run, e.g. 'qwen3-1.7b', 'qwen3vl-2b'."""
     budget: float
-    """Fee in POH (e.g. 0.5 = 0.5 POH). Required — compute jobs are never free."""
+    """Fee in DAI (e.g. 0.5 = 0.5 DAI). Required — compute jobs are never free."""
     wallet_address: str
     """Wallet address paying the fee."""
     private_key_pem: str
@@ -264,7 +264,7 @@ class ComputeOptions:
     job_id: Optional[str] = None
     """Optional explicit job id. Auto-generated if omitted."""
     currency: Optional[str] = None
-    """Fee currency ticker (aiGEL, aiKGS, …). None = POH. `budget` is denominated
+    """Fee currency ticker (aiGEL, aiKGS, …). None = DAI. `budget` is denominated
     in this currency's display units; the miner receives exactly this currency."""
     history: Optional[List[dict]] = None
     """Prior conversation turns ``[{role, content}, ...]``."""
@@ -288,7 +288,7 @@ class ChatOptions:
 
 @dataclass
 class ChatResult:
-    """Reply from :meth:`PohClient.chat`."""
+    """Reply from :meth:`DAIClient.chat`."""
     message: str
     type: Optional[str] = None
     skill: Optional[str] = None
@@ -408,7 +408,7 @@ class AskJobResult:
 
 @dataclass
 class NodeInfo:
-    """Metadata about a PoH miner node."""
+    """Metadata about a DAI miner node."""
     status:     str
     node_id:    Optional[str]   = None
     version:    Optional[str]   = None
@@ -457,7 +457,7 @@ class Skill:
 @dataclass
 class WalletBalance:
     address: str
-    balance: int  # μPOH (1 POH = 1e9)
+    balance: int  # μDAI (1 DAI = 1e9)
 
 
 @dataclass
@@ -530,4 +530,4 @@ class MinerInfo:
 class KeyPair:
     signing_private_key: str  # PKCS8 PEM
     signing_public_key: str   # SPKI PEM
-    address: str              # poh… address derived from signing_public_key
+    address: str              # dai… address derived from signing_public_key
