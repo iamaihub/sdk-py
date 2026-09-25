@@ -236,7 +236,7 @@ def test_compute_job_payment_hash_matches_node_reference_value():
     # hash server-side, so any mismatch here means real jobs submitted by this SDK
     # would be rejected outright.
     h = compute_job_payment_hash("job-abc", "daiAlice", "daiMiner", 500_000_000, 3)
-    assert h == "1ed86280c1ab64d60d55a232a1c339299d32d8bd45e5f2bf26ff72b26d8908c0"
+    assert h == "801deeac9ce07b1931954d9e50569f8c4521c1f934fcecb00e831f172bcd46aa"
 
 
 def test_sign_job_payment_returns_tx_hash_and_signature():

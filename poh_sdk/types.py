@@ -286,6 +286,203 @@ class ChatOptions:
     requester_address: Optional[str] = None
 
 
+# ── Fee estimation ────────────────────────────────────────────────────────────
+
+@dataclass
+class TokenRange:
+    """Inclusive token bounds. ``min == max`` when the size is measured exactly."""
+    min: int
+    max: int
+
+    @classmethod
+    def from_dict(cls, d: Optional[dict]) -> "TokenRange":
+        d = d or {}
+        return cls(min=int(d.get("min", 0)), max=int(d.get("max", 0)))
+
+
+@dataclass
+class EstimateOptions:
+    """What to estimate — the same fields a job or chat request carries.
+
+    Pass the prompt to :meth:`DAIClient.estimate`; everything else is optional.
+    """
+    type: Optional[str] = None
+    """``"compute"`` (default, a paid job), ``"chat"`` (OpenAI-style ``messages``) or ``"skill"``."""
+    messages: Optional[List[dict]] = None
+    """OpenAI-style messages for ``type="chat"`` (use this OR ``prompt``)."""
+    history: Optional[List[dict]] = None
+    attachments: Optional[List[ChatAttachment]] = None
+    """Text is inlined and measured; images are not billed by the node."""
+    skill_id: Optional[str] = None
+    mcp: Optional[List[str]] = None
+    """MCP tool names (``server__tool``) to run in a cascade."""
+    dataset: Optional[str] = None
+    """An installed Hugging Face dataset id — the rows the job would inject are measured."""
+    currency: Optional[str] = None
+    """Fee currency ticker; omit for DAI. Non-DAI fees are quoted off the live P2P book."""
+    max_output_tokens: Optional[int] = None
+    route: bool = True
+    """``False`` skips skill/cascade routing, as on a job."""
+    model: Optional[str] = None
+    requester_address: Optional[str] = None
+    """Defaults to the client's ``wallet_address``."""
+    address: Optional[str] = None
+    """The ``/job`` payload address, if any (it sets the job fee floor)."""
+
+    def to_dict(self, prompt: Optional[str] = None) -> dict:
+        d: dict = {}
+        if prompt:
+            d["prompt"] = prompt
+        if self.type:
+            d["type"] = self.type
+        if self.messages:
+            d["messages"] = self.messages
+        if self.history:
+            d["history"] = self.history
+        if self.attachments:
+            d["attachments"] = [a.to_dict() if hasattr(a, "to_dict") else a for a in self.attachments]
+        if self.skill_id:
+            d["skillId"] = self.skill_id
+        if self.mcp:
+            d["mcp"] = self.mcp
+        if self.dataset:
+            d["dataset"] = self.dataset
+        if self.currency:
+            d["currency"] = self.currency
+        if self.max_output_tokens is not None:
+            d["maxOutputTokens"] = self.max_output_tokens
+        if not self.route:
+            d["route"] = False
+        if self.model:
+            d["model"] = self.model
+        if self.requester_address:
+            d["requesterAddress"] = self.requester_address
+        if self.address:
+            d["address"] = self.address
+        return d
+
+
+@dataclass
+class EstimateBreakdownItem:
+    """One contributor to the prompt, tagged by how well its size is known."""
+    id: str
+    kind: str
+    tokens: TokenRange
+    basis: str
+    """``measured`` (counted exactly), ``bounded`` (capped by the executing code) or ``assumed``."""
+    ref: Optional[str] = None
+    note: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "EstimateBreakdownItem":
+        return cls(
+            id=d.get("id", ""), kind=d.get("kind", ""), tokens=TokenRange.from_dict(d.get("tokens")),
+            basis=d.get("basis", ""), ref=d.get("ref"), note=d.get("note"),
+        )
+
+
+@dataclass
+class EstimateCall:
+    """One model call the pipeline makes."""
+    purpose: str
+    prompt_tokens: TokenRange
+    output_tokens: TokenRange
+    basis: Optional[str] = None
+    note: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "EstimateCall":
+        return cls(
+            purpose=d.get("purpose", ""), prompt_tokens=TokenRange.from_dict(d.get("promptTokens")),
+            output_tokens=TokenRange.from_dict(d.get("outputTokens")), basis=d.get("basis"), note=d.get("note"),
+        )
+
+
+@dataclass
+class FeeQuote:
+    """A fee in one currency. ``raw`` is ``None`` when ``unavailable`` (nothing quotes that pair)."""
+    tokens: int
+    currency: str
+    raw: Optional[int] = None
+    """Raw units of ``currency`` (μDAI for DAI)."""
+    gate: Optional[str] = None
+    """The endpoint whose floor this is (set on ``minimum``)."""
+    gas_price: Optional[float] = None
+    source: Optional[str] = None
+    via: Optional[str] = None
+    display: Optional[float] = None
+    unavailable: bool = False
+    message: Optional[str] = None
+
+    @classmethod
+    def from_dict(cls, d: Optional[dict]) -> "FeeQuote":
+        d = d or {}
+        return cls(
+            tokens=int(d.get("tokens", 0)), currency=d.get("currency", ""), raw=d.get("raw"),
+            gate=d.get("gate"), gas_price=d.get("gasPrice"), source=d.get("source"), via=d.get("via"),
+            display=d.get("display"), unavailable=bool(d.get("unavailable")), message=d.get("message"),
+        )
+
+
+@dataclass
+class EstimateFees:
+    currency: str
+    minimum: FeeQuote
+    """The lowest fee the node accepts — bids below it are rejected."""
+    recommended: FeeQuote
+    """Covers the pipeline's worst case (never below ``minimum``). Escrow this."""
+    dai_minimum: Optional[FeeQuote] = None
+    dai_recommended: Optional[FeeQuote] = None
+    """DAI figures, present when ``currency`` is not DAI."""
+
+
+@dataclass
+class EstimateResult:
+    """Reply from :meth:`DAIClient.estimate` (``POST /api/estimate``)."""
+    type: str
+    target: str
+    """``"job"`` (POST /job) or ``"chat"`` (/v1, /openai/v1) — decides which minimum applies."""
+    model: str
+    currency: str
+    gas_price: float
+    route: dict
+    """``{mode, predicted, reason, skillId?, tasks?}`` — ``predicted`` means it came from the deterministic router."""
+    prompt_tokens: TokenRange
+    output_tokens: TokenRange
+    skill_compute_tokens: TokenRange
+    total_tokens: TokenRange
+    calls: List[EstimateCall]
+    breakdown: List[EstimateBreakdownItem]
+    fees: EstimateFees
+    output_cap: dict
+    warnings: List[str]
+    raw: Optional[dict] = None
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "EstimateResult":
+        tokens = d.get("tokens") or {}
+        f = d.get("fees") or {}
+        dai = f.get("dai") or {}
+        return cls(
+            type=d.get("type", ""), target=d.get("target", ""), model=d.get("model", ""),
+            currency=d.get("currency", "DAI"), gas_price=d.get("gasPrice", 0), route=d.get("route") or {},
+            prompt_tokens=TokenRange.from_dict(tokens.get("prompt")),
+            output_tokens=TokenRange.from_dict(tokens.get("output")),
+            skill_compute_tokens=TokenRange.from_dict(tokens.get("skillCompute")),
+            total_tokens=TokenRange.from_dict(tokens.get("total")),
+            calls=[EstimateCall.from_dict(c) for c in d.get("calls") or []],
+            breakdown=[EstimateBreakdownItem.from_dict(b) for b in d.get("breakdown") or []],
+            fees=EstimateFees(
+                currency=f.get("currency", d.get("currency", "DAI")),
+                minimum=FeeQuote.from_dict(f.get("minimum")),
+                recommended=FeeQuote.from_dict(f.get("recommended")),
+                dai_minimum=FeeQuote.from_dict(dai["minimum"]) if dai.get("minimum") else None,
+                dai_recommended=FeeQuote.from_dict(dai["recommended"]) if dai.get("recommended") else None,
+            ),
+            output_cap=d.get("outputCap") or {}, warnings=list(d.get("warnings") or []), raw=d,
+        )
+
+
 @dataclass
 class ChatResult:
     """Reply from :meth:`DAIClient.chat`."""

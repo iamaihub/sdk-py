@@ -42,6 +42,8 @@ from .types import (
     ChatOptions,
     ChatResult,
     ComputeOptions,
+    EstimateOptions,
+    EstimateResult,
     JobStatus,
     Method,
     MinerInfo,
@@ -205,7 +207,8 @@ class DAIClient:
         if m in ("GET", "HEAD", "OPTIONS"):
             return False
         p = path.split("?")[0]
-        return not (m == "POST" and p == "/gossip")
+        # /gossip and /api/estimate (read-only) may go to any node
+        return not (m == "POST" and p in ("/gossip", "/api/estimate"))
 
     @staticmethod
     def _is_loopback(url: str) -> bool:
@@ -598,6 +601,46 @@ class DAIClient:
             body["requesterAddress"] = req_addr
         data = await self._request("POST", "/chat/ask", json=body)
         return ChatResult.from_dict(data)
+
+    # ── Fee estimation ─────────────────────────────────────────────────────
+
+    async def estimate(
+        self,
+        prompt: Optional[str] = None,
+        options: Optional[EstimateOptions] = None,
+    ) -> EstimateResult:
+        """Estimate what a job or chat request will cost — the ``eth_estimateGas`` of DAI.
+
+        Send the same fields you would submit (prompt, attachments, a skill, MCP tools, a
+        dataset). The node sizes the whole pipeline — attachment text, skill and MCP output,
+        dataset rows, planner and synthesis calls — and returns the AI tokens it will use, the
+        minimum fee it accepts, and a recommended budget. Read-only: nothing runs or is paid.
+
+        Sizes that only exist after running (what a skill fetches) come back as
+        ``TokenRange(min, max)`` bounded by the executor's own caps, each tagged
+        ``measured`` / ``bounded`` / ``assumed`` in ``result.breakdown``.
+
+        Needs a node newer than 0.4.36 (it adds ``POST /api/estimate``); older nodes answer 404.
+
+        Example::
+
+            est = await dai.estimate(
+                "Summarise this report",
+                EstimateOptions(attachments=[ChatAttachment(name="report.md", content=text)]),
+            )
+            est.fees.minimum.raw        # μDAI the node will accept, at minimum
+            est.fees.recommended.raw    # μDAI to escrow (covers the worst case)
+            # run_compute takes DAI; estimate returns μDAI:
+            budget = est.fees.recommended.raw / 1e9
+        """
+        opts = options or EstimateOptions()
+        has_body = bool(prompt or opts.messages or opts.attachments)
+        if not has_body and not (opts.type == "skill" and opts.skill_id):
+            raise DAIError("estimate: prompt, messages or attachments required", 400)
+        body = opts.to_dict(prompt)
+        if "requesterAddress" not in body and self._wallet_address:
+            body["requesterAddress"] = self._wallet_address
+        return EstimateResult.from_dict(await self._request("POST", "/api/estimate", json=body))
 
     async def list_datasets(self) -> dict:
         """List Hugging Face datasets installed on the miner."""
@@ -1005,6 +1048,12 @@ class _SyncDAIClient:
         async def _go():
             async with self._client() as c:
                 return await c.list_skills()
+        return self._run(_go())
+
+    def estimate(self, prompt: Optional[str] = None, options: Optional["EstimateOptions"] = None) -> "EstimateResult":
+        async def _go():
+            async with self._client() as c:
+                return await c.estimate(prompt, options)
         return self._run(_go())
 
     def get_miner_info(self) -> "MinerInfo":

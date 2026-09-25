@@ -5,7 +5,7 @@ import pytest
 import respx
 from httpx import Response
 
-from poh_sdk import DAIClient, DAIError, PollOptions, ScanResult, JobStatus
+from poh_sdk import ChatAttachment, DAIClient, DAIError, EstimateOptions, PollOptions, ScanResult, JobStatus
 
 
 BASE = "http://mock-dai"
@@ -543,3 +543,105 @@ async def test_scan_and_wait_combines_bulk_and_poll():
             done = await dai.scan_and_wait(["0xabc"], poll_options=PollOptions(interval=0.01))
     assert done.status == "done"
     assert done.percent == 100.0
+
+
+# ── estimate ──────────────────────────────────────────────────────────────────
+
+ESTIMATE_BODY = {
+    "ok": True, "type": "compute", "target": "job", "model": "qwen3-1.7b", "currency": "DAI", "gasPrice": 1,
+    "route": {"mode": "routed-skill", "predicted": True, "reason": "skill:web_search", "skillId": "web_search"},
+    "tokens": {
+        "prompt": {"min": 542, "max": 2042}, "output": {"min": 1, "max": 512},
+        "skillCompute": {"min": 10, "max": 1050}, "total": {"min": 553, "max": 3604},
+    },
+    "calls": [{"purpose": "skill-answer", "promptTokens": {"min": 542, "max": 2042}, "outputTokens": {"min": 1, "max": 512}}],
+    "breakdown": [{"id": "skill:web_search", "kind": "skill", "ref": "web_search", "tokens": {"min": 0, "max": 1500}, "basis": "bounded"}],
+    "fees": {
+        "currency": "DAI",
+        "minimum": {"tokens": 990, "raw": 990, "currency": "DAI", "gate": "/job"},
+        "recommended": {"tokens": 3604, "raw": 3604, "currency": "DAI"},
+    },
+    "outputCap": {"budgetCapApplies": False, "note": "routed pipelines are not capped by the budget"},
+    "warnings": ["routing is predicted"],
+}
+
+
+@pytest.mark.asyncio
+async def test_estimate_posts_job_fields_and_parses_the_result():
+    with respx.mock:
+        route = respx.post(f"{BASE}/api/estimate").mock(return_value=Response(200, json=ESTIMATE_BODY))
+        async with DAIClient(BASE) as dai:          # no local_base_url: estimate is read-only
+            res = await dai.estimate(
+                "search the web: ai news",
+                EstimateOptions(skill_id="web_search", max_output_tokens=200,
+                                attachments=[ChatAttachment(name="n.md", content="hi")]),
+            )
+    sent = json.loads(route.calls[0].request.content)
+    assert sent["prompt"] == "search the web: ai news"
+    assert sent["skillId"] == "web_search"
+    assert sent["maxOutputTokens"] == 200
+    assert sent["attachments"] == [{"name": "n.md", "content": "hi"}]
+    assert "route" not in sent                      # default routing is not sent
+    assert res.route["mode"] == "routed-skill"
+    assert res.total_tokens.max == 3604
+    assert res.skill_compute_tokens.min == 10
+    assert res.fees.minimum.raw == 990 and res.fees.minimum.gate == "/job"
+    assert res.fees.recommended.raw == 3604
+    assert res.breakdown[0].basis == "bounded"
+    assert res.calls[0].prompt_tokens.max == 2042
+    assert res.output_cap["budgetCapApplies"] is False
+    assert res.warnings == ["routing is predicted"]
+
+
+@pytest.mark.asyncio
+async def test_estimate_defaults_requester_address_and_sends_route_false():
+    with respx.mock:
+        route = respx.post(f"{BASE}/api/estimate").mock(return_value=Response(200, json=ESTIMATE_BODY))
+        async with DAIClient(BASE, wallet_address="dai" + "a" * 40) as dai:
+            await dai.estimate("x", EstimateOptions(route=False))
+            await dai.estimate("x", EstimateOptions(requester_address="dai" + "b" * 40))
+    first, second = (json.loads(c.request.content) for c in route.calls)
+    assert first["requesterAddress"] == "dai" + "a" * 40 and first["route"] is False
+    assert second["requesterAddress"] == "dai" + "b" * 40
+
+
+@pytest.mark.asyncio
+async def test_estimate_requires_input_but_allows_a_bare_skill_job():
+    with respx.mock:
+        respx.post(f"{BASE}/api/estimate").mock(return_value=Response(200, json=ESTIMATE_BODY))
+        async with DAIClient(BASE) as dai:
+            with pytest.raises(DAIError) as exc:
+                await dai.estimate()
+            assert exc.value.status == 400
+            ok = await dai.estimate(options=EstimateOptions(type="skill", skill_id="web_search"))
+    assert ok.type == "compute"
+
+
+@pytest.mark.asyncio
+async def test_estimate_reports_unavailable_currency_and_dai_fallback():
+    body = {**ESTIMATE_BODY, "currency": "aiETB", "fees": {
+        "currency": "aiETB",
+        "minimum": {"tokens": 990, "currency": "aiETB", "unavailable": True, "message": "no market"},
+        "recommended": {"tokens": 3604, "currency": "aiETB", "unavailable": True, "message": "no market"},
+        "dai": {"minimum": {"tokens": 990, "raw": 990, "currency": "DAI"},
+                "recommended": {"tokens": 3604, "raw": 3604, "currency": "DAI"}},
+    }}
+    with respx.mock:
+        respx.post(f"{BASE}/api/estimate").mock(return_value=Response(200, json=body))
+        async with DAIClient(BASE) as dai:
+            res = await dai.estimate("x", EstimateOptions(currency="aiETB"))
+    assert res.fees.recommended.unavailable and res.fees.recommended.raw is None
+    assert res.fees.recommended.message == "no market"
+    assert res.fees.dai_recommended.raw == 3604
+
+
+@pytest.mark.asyncio
+async def test_estimate_surfaces_node_errors():
+    with respx.mock:
+        respx.post(f"{BASE}/api/estimate").mock(return_value=Response(
+            422, json={"error": "Dataset not installed", "code": "dataset_not_installed"}))
+        async with DAIClient(BASE) as dai:
+            with pytest.raises(DAIError) as exc:
+                await dai.estimate("x", EstimateOptions(dataset="ds/missing"))
+    assert exc.value.status == 422
+    assert exc.value.body["code"] == "dataset_not_installed"
