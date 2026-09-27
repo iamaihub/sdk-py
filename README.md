@@ -302,7 +302,7 @@ dai = DAIClient(nodes=[
 | `run_compute(prompt, options)` | Submit a job that runs a specific `model` (and optional `dataset`); `ComputeOptions` (optional `currency`, `job_id`). Always requires a fee. |
 | `estimate(prompt, options?)` | Estimate a job's or chat's fee before paying (`EstimateOptions`) — tokens, minimum fee, recommended budget. Read-only; works on remote nodes. |
 | `get_job_status(job_id)` | Poll status |
-| `get_job_result(job_id)` | Fetch result |
+| `get_job_result(job_id)` | Fetch result. Public jobs set `reply_cipher` and leave `output` empty |
 | `poll_job_result(job_id, opts?)` | Poll until result ready |
 | `ask_and_wait(question, ask_options?, poll_options?)` | Submit + wait |
 
