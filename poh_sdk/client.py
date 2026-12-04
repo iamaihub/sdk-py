@@ -812,6 +812,7 @@ class DAIClient:
         proof: str,
         rotation_proof: Optional[str] = None,
         encryption_public_key: Optional[str] = None,
+        mlkem_public_key: Optional[str] = None,
     ) -> dict:
         """Register a signing public key for *address*.
 
@@ -820,6 +821,8 @@ class DAIClient:
         Pass *rotation_proof* when replacing an existing registered key.
         Pass *encryption_public_key* (raw 32-byte X25519, base64) to also publish the
         wallet's encryption key so miners can seal public-job chat records to it.
+        Pass *mlkem_public_key* (raw 1184-byte ML-KEM-768, base64) with it to receive
+        v2 hybrid seals. Miners stay on v1 when it is omitted.
         """
         body: dict = {
             "address":          address,
@@ -830,6 +833,8 @@ class DAIClient:
             body["rotationProof"] = rotation_proof
         if encryption_public_key:
             body["encryptionPublicKey"] = encryption_public_key
+        if mlkem_public_key:
+            body["mlkemPublicKey"] = mlkem_public_key
         return await self._request("POST", "/api/wallet/register-key", json=body)
 
     async def register_key_pair(
@@ -839,15 +844,20 @@ class DAIClient:
     ) -> dict:
         """Register a :class:`~poh_sdk.types.KeyPair` from :func:`~poh_sdk.signing.generate_key_pair`.
 
-        Also derives and registers the wallet's X25519 encryption key so it can receive
-        sealed public-job chat records.
+        Also derives and registers the wallet's X25519 key, and its ML-KEM-768 key when
+        cryptography>=46 is installed, so it can receive sealed public-job chat records.
         """
         from .signing import create_signing_proof
         from .chatcrypto import derive_encryption_keypair
         proof = create_signing_proof(key_pair.address, key_pair.signing_private_key)
-        enc_pub = derive_encryption_keypair(key_pair.signing_private_key)["publicKeyB64"]
+        derived = derive_encryption_keypair(key_pair.signing_private_key)
         return await self.register_signing_key(
-            key_pair.address, key_pair.signing_public_key, proof, rotation_proof, enc_pub,
+            key_pair.address,
+            key_pair.signing_public_key,
+            proof,
+            rotation_proof,
+            derived["publicKeyB64"],
+            derived.get("mlkemPublicKeyB64"),
         )
 
     async def transfer(
