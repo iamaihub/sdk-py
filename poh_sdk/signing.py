@@ -9,9 +9,10 @@ import base64
 import dataclasses
 import hashlib
 import json
+import math
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass
@@ -29,6 +30,12 @@ class DAITxData:
     signature: Optional[str] = None
     signing_public_key: Optional[str] = None
     currency: Optional[str] = None   # asset ticker; None/omitted for DAI
+    # Raw ML-DSA-65 public key, base64 (1952 bytes). Present on hybrid spends.
+    mldsa_public_key: Optional[str] = None
+    # Raw ML-DSA-65 signature, base64 (3309 bytes), over the same tx hash.
+    mldsa_signature: Optional[str] = None
+    # OpenAPI 3 instruction. None leaves the historical hash unchanged.
+    openapi: Optional[dict] = None
 
     def to_dict(self) -> dict:
         d: dict = {
@@ -40,6 +47,8 @@ class DAITxData:
             "timestamp": self.timestamp,
             "memo":      self.memo,
         }
+        if self.openapi is not None:
+            d["openapi"] = self.openapi
         if self.currency and self.currency != "DAI":
             d["currency"] = self.currency
         if self.tx_hash:
@@ -48,6 +57,10 @@ class DAITxData:
             d["signature"] = self.signature
         if self.signing_public_key:
             d["signingPublicKey"] = self.signing_public_key
+        if self.mldsa_public_key:
+            d["mldsaPublicKey"] = self.mldsa_public_key
+        if self.mldsa_signature:
+            d["mldsaSignature"] = self.mldsa_signature
         return d
 
 
@@ -102,6 +115,48 @@ def sign_data(message: str, private_key_pem: str) -> str:
     return base64.b64encode(sig).decode()
 
 
+def _mldsa_key():
+    """ML-DSA-65 from cryptography >= 48. Ed25519-only cryptography cannot sign a spend."""
+    try:
+        from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
+    except ImportError as exc:
+        raise ImportError(
+            "Hybrid ML-DSA-65 signatures need cryptography>=48. "
+            "Install it with: pip install 'cryptography>=48'"
+        ) from exc
+    return MLDSA65PrivateKey
+
+
+def sign_hybrid(message: str, private_key_pem: str) -> dict:
+    """Ed25519 signature plus ML-DSA-65 over the same UTF-8 message.
+
+    The ML-DSA seed is HKDF-SHA256 of the Ed25519 seed (empty salt, info
+    ``dai-mldsa65-v1``), the same derivation the node uses. ``mldsaPublicKey``
+    is the raw 1952-byte key, base64. ``mldsaSignature`` is the raw 3309-byte
+    signature, base64.
+    """
+    _, Encoding, PrivateFormat, _, NoEncryption, load_pem_private_key = _import_crypto()
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    signature = sign_data(message, private_key_pem)
+    priv = load_pem_private_key(private_key_pem.encode(), password=None)
+    seed = priv.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+    if len(seed) != 32:
+        raise ValueError("ed25519 private key has no 32-byte seed")
+    xi = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"", info=b"dai-mldsa65-v1").derive(seed)
+    mldsa = _mldsa_key().from_seed_bytes(xi)
+    mldsa_sig = mldsa.sign(message.encode())
+    mldsa_pk = mldsa.public_key().public_bytes_raw()
+    if len(mldsa_pk) != 1952 or len(mldsa_sig) != 3309:
+        raise RuntimeError("unexpected ML-DSA-65 size")
+    return {
+        "signature": signature,
+        "mldsaSignature": base64.b64encode(mldsa_sig).decode(),
+        "mldsaPublicKey": base64.b64encode(mldsa_pk).decode(),
+    }
+
+
 def create_signing_proof(wallet_address: str, private_key_pem: str) -> str:
     """Create the *proof* field required by ``POST /api/wallet/register-key``.
 
@@ -133,6 +188,112 @@ def decimals_of(currency: str | None) -> int:
     return ASSET_DECIMALS.get(currency or "DAI", 9)
 
 
+_MAX_OPENAPI_BYTES = 8192
+_MAX_DEPTH = 32
+_HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+
+def _reject_unsafe(s: str, what: str) -> None:
+    for ch in s:
+        o = ord(ch)
+        if o in (0x2028, 0x2029):
+            raise ValueError(f"openapi {what} contains U+2028 or U+2029")
+        if 0xD800 <= o <= 0xDFFF:
+            raise ValueError(f"openapi {what} has an unpaired surrogate")
+
+
+def canonicalize(value: Any, depth: int = 0) -> str:
+    """Canonical JSON. Object keys sort by UTF-16 code unit, matching the node."""
+    if depth > _MAX_DEPTH:
+        raise ValueError("openapi document is too deep")
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("openapi number must be finite")
+        if value == int(value) and abs(value) <= 2**53 - 1:
+            return str(int(value))
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, str):
+        _reject_unsafe(value, "string")
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ",".join(canonicalize(v, depth + 1) for v in value) + "]"
+    if isinstance(value, dict):
+        parts = []
+        for key in sorted(value, key=lambda s: str(s).encode("utf-16-be")):
+            if not isinstance(key, str):
+                raise ValueError("openapi key must be a string")
+            _reject_unsafe(key, "key")
+            parts.append(json.dumps(key, ensure_ascii=False) + ":" + canonicalize(value[key], depth + 1))
+        return "{" + ",".join(parts) + "}"
+    raise ValueError("openapi contains a non-JSON value")
+
+
+def normalize_openapi_instruction(value: Any) -> Optional[dict]:
+    """Validate an OpenAPI 3 instruction and return it with sorted keys.
+
+    ``None`` and ``''`` mean the transfer carries no instruction. A JSON string
+    is parsed. Exactly one path and one operation, with a non-empty operationId.
+    Call arguments belong in the operation's ``x-request`` extension.
+    """
+    if value is None or value == "":
+        return None
+    doc = value
+    if isinstance(value, str):
+        try:
+            doc = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise ValueError("openapi must be a JSON object") from exc
+    if not isinstance(doc, dict):
+        raise ValueError("openapi must be a JSON object")
+    version = doc.get("openapi")
+    if not isinstance(version, str) or len(version.split(".")) != 3 or not version.startswith("3."):
+        raise ValueError("openapi version must be 3.x.y")
+    major, minor, patch = version.split(".")
+    if major != "3" or not minor.isdigit() or not patch.isdigit():
+        raise ValueError("openapi version must be 3.x.y")
+    info = doc.get("info")
+    if not isinstance(info, dict):
+        raise ValueError("openapi info is required")
+    title = info.get("title")
+    info_version = info.get("version")
+    if not isinstance(title, str) or title.strip() == "":
+        raise ValueError("openapi info.title is required")
+    if not isinstance(info_version, str) or info_version.strip() == "":
+        raise ValueError("openapi info.version is required")
+    paths = doc.get("paths")
+    if not isinstance(paths, dict) or len(paths) != 1:
+        raise ValueError("openapi instruction must have exactly one path" if isinstance(paths, dict) else "openapi paths is required")
+    item = next(iter(paths.values()))
+    if not isinstance(item, dict):
+        raise ValueError("openapi path item must be an object")
+    ops = [k for k in item if k in _HTTP_METHODS]
+    if len(ops) != 1:
+        raise ValueError("openapi instruction must have exactly one operation")
+    op = item[ops[0]]
+    if not isinstance(op, dict):
+        raise ValueError("openapi operation must be an object")
+    operation_id = op.get("operationId")
+    if not isinstance(operation_id, str) or operation_id.strip() == "":
+        raise ValueError("openapi operationId is required")
+    servers = doc.get("servers", None)
+    if servers is not None:
+        if not isinstance(servers, list):
+            raise ValueError("openapi servers must be an array")
+        for server in servers:
+            if not isinstance(server, dict) or not isinstance(server.get("url"), str) or server.get("url") == "":
+                raise ValueError("openapi servers entries must include a url")
+    canonical = canonicalize(doc)
+    if len(canonical.encode()) > _MAX_OPENAPI_BYTES:
+        raise ValueError("openapi instruction exceeds 8192 bytes")
+    return json.loads(canonical)
+
+
 def compute_tx_hash(
     from_addr: str,
     to: str,
@@ -142,13 +303,13 @@ def compute_tx_hash(
     timestamp: int,
     memo: str,
     currency: str | None = None,
+    openapi: Any = None,
 ) -> str:
     """Return the SHA-256 hex digest of the canonical transaction payload.
 
-    Must byte-for-byte match the node's ``JSON.stringify`` output (no whitespace),
-    since the node recomputes this hash from the transaction's own fields and
-    rejects the transaction if it doesn't match — ``separators=(",", ":")`` is
-    required here, not cosmetic.
+    Must byte-for-byte match the node's ``JSON.stringify`` output (no whitespace).
+    ``openapi`` joins after memo only when present. ``currency`` joins last, and
+    only when non-DAI. A transfer with neither hashes exactly as before.
     """
     fields = {
         "from":      from_addr,
@@ -159,11 +320,12 @@ def compute_tx_hash(
         "timestamp": timestamp,
         "memo":      memo,
     }
-    # LOCKSTEP with the node: currency joins the preimage after memo ONLY when
-    # non-DAI — a DAI tx hashes byte-identically to the historical shape.
-    if currency and currency != "DAI":
-        fields["currency"] = currency
     payload = json.dumps(fields, separators=(",", ":"))
+    instruction = normalize_openapi_instruction(openapi)
+    if instruction is not None:
+        payload = payload[:-1] + ',"openapi":' + canonicalize(instruction) + "}"
+    if currency and currency != "DAI":
+        payload = payload[:-1] + ',"currency":' + json.dumps(currency) + "}"
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -175,6 +337,7 @@ def build_transfer(
     fee: int = 0,
     memo: str = "",
     currency: str | None = None,
+    openapi: Any = None,
 ) -> DAITxData:
     """Build an unsigned :class:`DAITxData`.
 
@@ -185,11 +348,14 @@ def build_transfer(
         asset's own decimals: DAI ×1e9 (μDAI), stablecoins ×100 (2dp raw units).
     currency:
         Asset ticker (aiGEL, aiKGS, …). Omit for DAI.
+    openapi:
+        OpenAPI 3 instruction (one path, one operation). Omit for a plain transfer.
     """
     cur       = currency if currency and currency != "DAI" else None
+    instruction = normalize_openapi_instruction(openapi)
     amount    = round(amount_dai * 10 ** decimals_of(cur))
     timestamp = int(time.time() * 1000)
-    tx_hash   = compute_tx_hash(from_addr, to, amount, fee, nonce, timestamp, memo, cur)
+    tx_hash   = compute_tx_hash(from_addr, to, amount, fee, nonce, timestamp, memo, cur, instruction)
     return DAITxData(
         from_addr = from_addr,
         to        = to,
@@ -199,6 +365,7 @@ def build_transfer(
         nonce     = nonce,
         timestamp = timestamp,
         memo      = memo,
+        openapi   = instruction,
         tx_hash   = tx_hash,
     )
 
@@ -214,12 +381,14 @@ def sign_transaction(tx: DAITxData, private_key_pem: str) -> DAITxData:
         raise ValueError("tx.tx_hash missing — call build_transfer() first")
     _, Encoding, PrivateFormat, PublicFormat, NoEncryption, load_pem_private_key = _import_crypto()
     priv    = load_pem_private_key(private_key_pem.encode(), password=None)
-    sig     = priv.sign(tx.tx_hash.encode())  # type: ignore[attr-defined]
     pub_pem = priv.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()  # type: ignore[attr-defined]
+    signed  = sign_hybrid(tx.tx_hash, private_key_pem)
     return dataclasses.replace(
         tx,
-        signature          = base64.b64encode(sig).decode(),
+        signature          = signed["signature"],
         signing_public_key = pub_pem,
+        mldsa_signature    = signed["mldsaSignature"],
+        mldsa_public_key   = signed["mldsaPublicKey"],
     )
 
 
@@ -266,10 +435,15 @@ def sign_job_payment(
     """Sign a fee payment authorizing a fee-required job (skill execution, or a
     model/dataset compute job).
 
-    The result (``{"txHash": ..., "signature": ...}``) goes in the ``paymentTx``
-    field of a ``POST /job`` request — the node verifies the signature and debits
-    the requester's balance before it will run the job at all.
+    The result goes in the ``paymentTx`` field of a ``POST /job`` request — the
+    node verifies both signatures and debits the requester's balance before it
+    will run the job at all.
     """
     tx_hash = compute_job_payment_hash(job_id, requester_address, miner_address, amount, nonce, currency)
-    signature = sign_data(tx_hash, private_key_pem)
-    return {"txHash": tx_hash, "signature": signature}
+    signed = sign_hybrid(tx_hash, private_key_pem)
+    return {
+        "txHash": tx_hash,
+        "signature": signed["signature"],
+        "mldsaSignature": signed["mldsaSignature"],
+        "mldsaPublicKey": signed["mldsaPublicKey"],
+    }

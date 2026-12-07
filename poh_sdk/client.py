@@ -868,6 +868,7 @@ class DAIClient:
         private_key_pem: str,
         fee: int = 0,
         memo: str = "",
+        openapi: Optional[dict] = None,
     ) -> TxSubmitResult:
         """Build, sign, and submit a DAI transfer in one call.
 
@@ -881,7 +882,7 @@ class DAIClient:
         from .signing import build_transfer, sign_transaction
         nonce_resp = await self.get_nonce(from_addr)
         next_nonce = (nonce_resp.pending_nonce if nonce_resp.pending_nonce is not None else nonce_resp.nonce) + 1
-        tx         = build_transfer(from_addr, to, amount_dai, next_nonce, fee, memo)
+        tx         = build_transfer(from_addr, to, amount_dai, next_nonce, fee, memo, openapi=openapi)
         signed     = sign_transaction(tx, private_key_pem)
         return await self.submit_transaction(signed)
 
@@ -1130,8 +1131,9 @@ class _SyncDAIClient:
         private_key_pem: str,
         fee: int = 0,
         memo: str = "",
+        openapi=None,
     ) -> "TxSubmitResult":
         async def _go():
             async with self._client() as c:
-                return await c.transfer(from_addr, to, amount_dai, private_key_pem, fee, memo)
+                return await c.transfer(from_addr, to, amount_dai, private_key_pem, fee, memo, openapi)
         return self._run(_go())
