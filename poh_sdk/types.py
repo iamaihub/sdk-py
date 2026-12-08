@@ -272,6 +272,9 @@ class ComputeOptions:
     """File attachments (text + images, ≤1 MB each)."""
     route: Optional[bool] = None
     """When False, skip skill/task-cascade auto-routing on the miner."""
+    exec: Optional[dict] = None
+    """Exec runner spec (``lang``, ``entry``, ``imageDigest``). The node runs
+    it outside the JavaScript skill sandbox. Omitted for ordinary model jobs."""
 
 
 @dataclass

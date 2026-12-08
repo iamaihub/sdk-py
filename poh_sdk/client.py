@@ -564,6 +564,8 @@ class DAIClient:
         }
         if options.route is False:
             job_body["route"] = False
+        if options.exec:
+            job_body["exec"] = options.exec
         return AskJobRef.from_dict(await self._request("POST", "/job", json=job_body))
 
     async def chat(

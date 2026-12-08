@@ -334,6 +334,41 @@ async def test_run_compute_signs_payment_and_posts_model_dataset():
 
 
 @pytest.mark.asyncio
+async def test_run_compute_forwards_exec_spec():
+    from poh_sdk.signing import generate_key_pair
+    from poh_sdk.types import ComputeOptions
+    priv, _, _ = generate_key_pair()
+    captured = {}
+    spec = {
+        "lang": "python",
+        "entry": "main.py",
+        "imageDigest": "sha256:" + ("ab" * 32),
+        "files": [{"name": "main.py", "content": "print(1+1)"}],
+    }
+
+    def capture_job(request):
+        captured["body"] = json.loads(request.content)
+        return Response(200, json={"jobId": "jc-exec", "status": "queued"})
+
+    with respx.mock:
+        respx.get(f"{BASE}/api/miner/info").mock(return_value=Response(200, json={
+            "minerAddress": "daiMiner", "gasPrice": 1, "model": "qwen2.5:1.5b",
+            "queueLength": 0, "reputation": 1.0,
+        }))
+        respx.get(f"{BASE}/api/wallet/nonce").mock(return_value=Response(200, json={
+            "address": "daiAlice", "nonce": 7,
+        }))
+        respx.post(f"{BASE}/job").mock(side_effect=capture_job)
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            await dai.run_compute("run the script", ComputeOptions(
+                model="llama3.1:8b", budget=0.5, wallet_address="daiAlice",
+                private_key_pem=priv, exec=spec,
+            ))
+    assert captured["body"]["exec"]["lang"] == "python"
+    assert captured["body"]["exec"]["imageDigest"] == spec["imageDigest"]
+
+
+@pytest.mark.asyncio
 async def test_get_job_status_returns_status():
     with respx.mock:
         respx.get(f"{BASE}/job/jnl-1/status").mock(return_value=Response(200, json={
