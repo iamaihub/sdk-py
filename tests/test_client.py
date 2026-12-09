@@ -369,6 +369,88 @@ async def test_run_compute_forwards_exec_spec():
 
 
 @pytest.mark.asyncio
+async def test_run_compute_forwards_caps_and_program_id():
+    from poh_sdk.signing import generate_key_pair
+    from poh_sdk.types import ComputeOptions
+    priv, _, _ = generate_key_pair()
+    captured = {}
+
+    def capture_job(request):
+        captured["body"] = json.loads(request.content)
+        return Response(200, json={"jobId": "jc-prog", "status": "queued"})
+
+    with respx.mock:
+        respx.get(f"{BASE}/api/miner/info").mock(return_value=Response(200, json={
+            "minerAddress": "daiMiner", "gasPrice": 1, "model": "qwen2.5:1.5b",
+            "queueLength": 0, "reputation": 1.0,
+        }))
+        respx.get(f"{BASE}/api/wallet/nonce").mock(return_value=Response(200, json={
+            "address": "daiAlice", "nonce": 7,
+        }))
+        respx.post(f"{BASE}/job").mock(side_effect=capture_job)
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            await dai.run_compute("open the record", ComputeOptions(
+                model="llama3.1:8b", budget=0.5, wallet_address="daiAlice",
+                private_key_pem=priv, max_output_tokens=1024, context_tokens=2048,
+                program_id="chess-1",
+            ))
+    assert captured["body"]["maxOutputTokens"] == 1024
+    assert captured["body"]["contextTokens"] == 2048
+    assert captured["body"]["programId"] == "chess-1"
+
+
+@pytest.mark.asyncio
+async def test_create_dataset_posts_a_node_path():
+    captured = {}
+
+    def capture(request):
+        captured["body"] = json.loads(request.content)
+        captured["url"] = str(request.url)
+        return Response(200, json={"ok": True, "dataset": {"id": "contacts"}})
+
+    with respx.mock:
+        respx.post(f"{BASE}/api/datasets").mock(side_effect=capture)
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            result = await dai.create_dataset(
+                "/var/dai/contacts.csv", "Contacts", "local file", "leased", dataset_id="contacts",
+            )
+    assert result["ok"] is True
+    assert captured["url"].endswith("/api/datasets")
+    assert captured["body"]["path"] == "/var/dai/contacts.csv"
+    assert "bytes" not in captured["body"]
+
+
+@pytest.mark.asyncio
+async def test_submit_feedback_signs_without_step_id():
+    from poh_sdk.signing import generate_key_pair
+    priv, pub, address = generate_key_pair()
+    captured = {}
+
+    def capture(request):
+        captured["body"] = json.loads(request.content)
+        return Response(200, json={"ok": True, "jobId": "j1", "stars": 2})
+
+    with respx.mock:
+        respx.post(f"{BASE}/api/jobs/j1/feedback").mock(side_effect=capture)
+        async with DAIClient(BASE, local_base_url=BASE) as dai:
+            await dai.submit_feedback(
+                "j1", 2, "no", "step-1",
+                miner_address="daiMiner", private_key_pem=priv, requester_address=address,
+            )
+    body = captured["body"]
+    assert body["stepId"] == "step-1"
+    assert body["penalty"] == 5
+    assert "stepId" not in body["signature"]
+    signed = json.dumps({
+        "jobId": "j1", "minerAddress": "daiMiner", "requesterAddress": address,
+        "stars": 2, "penalty": 5,
+    }, separators=(",", ":"))
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    import base64
+    load_pem_public_key(pub.encode()).verify(base64.b64decode(body["signature"]), signed.encode())
+
+
+@pytest.mark.asyncio
 async def test_get_job_status_returns_status():
     with respx.mock:
         respx.get(f"{BASE}/job/jnl-1/status").mock(return_value=Response(200, json={

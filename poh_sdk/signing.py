@@ -157,6 +157,86 @@ def sign_hybrid(message: str, private_key_pem: str) -> dict:
     }
 
 
+EMPTY_RECEIPT_HASH = hashlib.sha256(b"").hexdigest()
+
+
+def _public_pem(private_key_pem: str) -> str:
+    _, Encoding, _, PublicFormat, _, load_pem_private_key = _import_crypto()
+    priv = load_pem_private_key(private_key_pem.encode(), password=None)
+    return priv.public_key().public_bytes(Encoding.PEM, PublicFormat.SubjectPublicKeyInfo).decode()  # type: ignore[attr-defined]
+
+
+def feedback_sign_bytes(job_id: str, miner_address: str, requester_address: str, stars: int) -> tuple:
+    """UTF-8 JSON the requester signs. ``step_id`` is not in these bytes.
+
+    Stars 1 or 2 set penalty 5. Any other star sets penalty 0.
+    """
+    penalty = 5 if stars in (1, 2) else 0
+    body = {
+        "jobId": job_id,
+        "minerAddress": miner_address,
+        "requesterAddress": requester_address,
+        "stars": stars,
+        "penalty": penalty,
+    }
+    return json.dumps(body, separators=(",", ":")), penalty
+
+
+def open_channel(state: dict, private_key_pem: str) -> dict:
+    """Build a ``channel-open`` ledger transition.
+
+    There is no HTTP open route. The requester signs the SHA-256 hex of the
+    canonical state JSON, not the JSON. Open is seq 0, spent 0, and the empty
+    receipt hash.
+    """
+    channel_id = state.get("channelId") or state.get("channel_id") or ""
+    cap = state.get("cap")
+    provider = state.get("provider") or ""
+    requester = state.get("requester") or ""
+    subject = state.get("subject") or {}
+    expires = state.get("expires")
+    if not isinstance(channel_id, str) or len(channel_id) != 64 or any(c not in "0123456789abcdef" for c in channel_id):
+        raise ValueError("channelId must be 64 hex characters")
+    if not isinstance(cap, int) or isinstance(cap, bool) or cap < 1:
+        raise ValueError("cap must be an integer")
+    if not isinstance(expires, int) or isinstance(expires, bool) or expires < 1:
+        raise ValueError("expires must be an integer")
+    if not (isinstance(provider, str) and provider.startswith("dai") and len(provider) == 43):
+        raise ValueError("provider is not a dai address")
+    if not (isinstance(requester, str) and requester.startswith("dai") and len(requester) == 43):
+        raise ValueError("requester is not a dai address")
+    if provider == requester:
+        raise ValueError("provider and requester are the same")
+    kind = subject.get("kind") if isinstance(subject, dict) else None
+    sid = subject.get("id") if isinstance(subject, dict) else None
+    if not kind or not sid:
+        raise ValueError("subject is required")
+    public_pem = _public_pem(private_key_pem)
+    if derive_address_from_signing_key(public_pem) != requester:
+        raise ValueError("requester does not match the signing key")
+    body = {
+        "v": 1,
+        "channelId": channel_id,
+        "seq": 0,
+        "cap": cap,
+        "spent": 0,
+        "receiptHash": EMPTY_RECEIPT_HASH,
+        "provider": provider,
+        "requester": requester,
+        "subject": {"kind": kind, "id": sid},
+        "expires": expires,
+    }
+    canonical = json.dumps(body, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode()).hexdigest()
+    signed = sign_hybrid(digest, private_key_pem)
+    return {
+        "type": "channel-open",
+        **body,
+        "signingPublicKey": public_pem,
+        **signed,
+    }
+
+
 def create_signing_proof(wallet_address: str, private_key_pem: str) -> str:
     """Create the *proof* field required by ``POST /api/wallet/register-key``.
 

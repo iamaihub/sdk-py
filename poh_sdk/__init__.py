@@ -21,6 +21,9 @@ from .signing import (
     sign_hybrid,
     sign_job_payment,
     sign_transaction,
+    open_channel,
+    feedback_sign_bytes,
+    EMPTY_RECEIPT_HASH,
 )
 from .types import (
     MAX_ATTACHMENT_BYTES,
@@ -79,6 +82,9 @@ __all__ = [
     "sign_hybrid",
     "sign_job_payment",
     "sign_transaction",
+    "open_channel",
+    "feedback_sign_bytes",
+    "EMPTY_RECEIPT_HASH",
     # Chat encryption (public-job seal/open)
     "derive_encryption_keypair",
     "is_envelope",

@@ -566,6 +566,12 @@ class DAIClient:
             job_body["route"] = False
         if options.exec:
             job_body["exec"] = options.exec
+        if options.max_output_tokens is not None:
+            job_body["maxOutputTokens"] = options.max_output_tokens
+        if options.context_tokens is not None:
+            job_body["contextTokens"] = options.context_tokens
+        if options.program_id:
+            job_body["programId"] = options.program_id
         return AskJobRef.from_dict(await self._request("POST", "/job", json=job_body))
 
     async def chat(
@@ -661,6 +667,82 @@ class DAIClient:
         if not dataset_id:
             raise DAIError("delete_dataset: dataset_id required", 400)
         return await self._request("DELETE", f"/api/hf-dataset/{quote(dataset_id)}")
+
+    async def create_dataset(
+        self,
+        path: str,
+        title: str,
+        description: str = "",
+        sensitivity: str = "",
+        dataset_id: Optional[str] = None,
+        columns: Optional[List[str]] = None,
+        infohash: Optional[str] = None,
+    ) -> dict:
+        """Register a file that is already on the node.
+
+        ``path`` is an absolute path on that machine. This method does not
+        upload bytes. ``POST /api/datasets`` is local to the node.
+        """
+        if not path or not title or sensitivity not in ("local", "leased", "public"):
+            raise DAIError("create_dataset: path, title, and sensitivity are required", 400)
+        body: dict = {
+            "path": path,
+            "title": title,
+            "description": description,
+            "sensitivity": sensitivity,
+        }
+        if dataset_id:
+            body["id"] = dataset_id
+        if columns:
+            body["columns"] = columns
+        if infohash:
+            body["infohash"] = infohash
+        return await self._request("POST", "/api/datasets", json=body)
+
+    async def submit_feedback(
+        self,
+        job_id: str,
+        stars: int,
+        comment: Optional[str] = None,
+        step_id: Optional[str] = None,
+        *,
+        miner_address: str,
+        private_key_pem: str,
+        requester_address: Optional[str] = None,
+    ) -> dict:
+        """Rate a completed job. ``step_id`` is not inside the signature bytes.
+
+        Stars 1 or 2 sign a penalty of 5. Any other star signs a penalty of 0.
+        The signature is Ed25519 over the canonical feedback JSON.
+        """
+        from .signing import feedback_sign_bytes, sign_data
+
+        if not isinstance(stars, int) or isinstance(stars, bool) or not 1 <= stars <= 5:
+            raise DAIError("submit_feedback: stars must be 1-5", 400)
+        if not miner_address or not private_key_pem:
+            raise DAIError("submit_feedback: miner_address and private_key_pem are required", 400)
+        public_pem = None
+        requester = requester_address
+        if not requester:
+            from .signing import _public_pem, derive_address_from_signing_key
+            public_pem = _public_pem(private_key_pem)
+            requester = derive_address_from_signing_key(public_pem)
+        else:
+            from .signing import _public_pem
+            public_pem = _public_pem(private_key_pem)
+        signed, penalty = feedback_sign_bytes(job_id, miner_address, requester, stars)
+        body: dict = {
+            "stars": stars,
+            "comment": comment or "",
+            "requesterAddress": requester,
+            "minerAddress": miner_address,
+            "penalty": penalty,
+            "signature": sign_data(signed, private_key_pem),
+            "signingPublicKey": public_pem,
+        }
+        if step_id:
+            body["stepId"] = step_id
+        return await self._request("POST", f"/api/jobs/{quote(job_id)}/feedback", json=body)
 
     async def get_mcp_status(self) -> dict:
         """Status of configured MCP servers and their tools."""
@@ -1018,6 +1100,44 @@ class _SyncDAIClient:
         async def _go():
             async with self._client() as c:
                 return await c.run_compute(prompt, options)
+        return self._run(_go())
+
+    def create_dataset(
+        self,
+        path: str,
+        title: str,
+        description: str = "",
+        sensitivity: str = "",
+        dataset_id: Optional[str] = None,
+        columns: Optional[List[str]] = None,
+        infohash: Optional[str] = None,
+    ) -> dict:
+        async def _go():
+            async with self._client() as c:
+                return await c.create_dataset(
+                    path, title, description, sensitivity, dataset_id, columns, infohash,
+                )
+        return self._run(_go())
+
+    def submit_feedback(
+        self,
+        job_id: str,
+        stars: int,
+        comment: Optional[str] = None,
+        step_id: Optional[str] = None,
+        *,
+        miner_address: str,
+        private_key_pem: str,
+        requester_address: Optional[str] = None,
+    ) -> dict:
+        async def _go():
+            async with self._client() as c:
+                return await c.submit_feedback(
+                    job_id, stars, comment, step_id,
+                    miner_address=miner_address,
+                    private_key_pem=private_key_pem,
+                    requester_address=requester_address,
+                )
         return self._run(_go())
 
     def get_job_status(self, job_id: str) -> AskJobStatus:

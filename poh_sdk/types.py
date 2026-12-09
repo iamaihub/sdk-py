@@ -275,6 +275,12 @@ class ComputeOptions:
     exec: Optional[dict] = None
     """Exec runner spec (``lang``, ``entry``, ``imageDigest``). The node runs
     it outside the JavaScript skill sandbox. Omitted for ordinary model jobs."""
+    max_output_tokens: Optional[int] = None
+    """Output tokens to reserve. A positive integer up to 4096. Omitted, generation stops at 512."""
+    context_tokens: Optional[int] = None
+    """Rejected when larger than the loaded per-slot context."""
+    program_id: Optional[str] = None
+    """Stored program id. The node appends it to the prompt so the cascade starts with program-launch."""
 
 
 @dataclass
@@ -324,6 +330,9 @@ class EstimateOptions:
     currency: Optional[str] = None
     """Fee currency ticker; omit for DAI. Non-DAI fees are quoted off the live P2P book."""
     max_output_tokens: Optional[int] = None
+    """A positive integer up to 4096. Omitted, generation stops at 512."""
+    context_tokens: Optional[int] = None
+    program_id: Optional[str] = None
     route: bool = True
     """``False`` skips skill/cascade routing, as on a job."""
     model: Optional[str] = None
@@ -354,6 +363,10 @@ class EstimateOptions:
             d["currency"] = self.currency
         if self.max_output_tokens is not None:
             d["maxOutputTokens"] = self.max_output_tokens
+        if self.context_tokens is not None:
+            d["contextTokens"] = self.context_tokens
+        if self.program_id:
+            d["programId"] = self.program_id
         if not self.route:
             d["route"] = False
         if self.model:
